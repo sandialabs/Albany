@@ -8,17 +8,29 @@ coarse mesh is the same kind of lattice, with m times the spacing, built on ever
 the fine mesh, and on nodes of the fine mesh only. So the nodal fields of the coarse mesh are
 the values of the fine fields at the same nodes: no interpolation.
 
-The node sets, side sets, names and ids follow the fine mesh:
-  node sets: 1 "node_set" (all nodes), 2 "boundary_node_set_0" (empty),
-             3 "boundary_node_set_1" (first node of each row, x ~ 0),
-             4 "boundary_node_set_2" (last node of each row, except the first and last rows),
-             5 "boundary_node_set_3" (first and last rows, except their first node);
-  side sets: 1 "boundary_side_set" (all boundary edges),
-             2 "boundary_side_set_1" (all boundary edges, except those of the last nodes),
-             3 "boundary_side_set_2" (edges between the last nodes of consecutive rows).
-Running with -m 1 rebuilds the fine mesh, which the script compares with the original.
+Node sets and side sets (the same in both meshes). Each kind is a partition of the boundary into
+three disjoint pieces, so that nothing overlaps (see "Omega_h" below):
+  node sets: 1 "boundary_node_set_1" (first node of each row, x ~ 0: the left side),
+             2 "boundary_node_set_2" (last node of each row, except the first and last rows: the front),
+             3 "boundary_node_set_3" (first and last rows, y = 0 and y = 80, except their first node);
+  side sets: 1 "boundary_side_set_1" (edges between the first nodes of consecutive rows: the left side),
+             2 "boundary_side_set_2" (edges between the last nodes of consecutive rows: the front),
+             3 "boundary_side_set_3" (the other boundary edges: those of the first and last rows).
+The script checks that each kind is a partition (the node sets of the boundary nodes, the side sets
+of the boundary edges). Running with -m 1 rebuilds the fine mesh, which the script compares with the
+original. Its elements may be in a different order than the original, so the fine mesh is
+rewritten from the lattice (see the Usage).
+
+Omega_h: the converter (exo2osh) gives each boundary edge a single class id (the last set that
+contains it wins), and derives the class of each vertex from the edges around it. So only disjoint
+sets can be represented, which is why nothing overlaps here (a node set with every node, or union
+side sets, would classify every edge as boundary, or hollow out the sets). The node sets and the
+side sets cover the same boundary edges, so the side sets (the last ones) win: the Omega_h mesh
+keeps the side sets, and its node sets are empty (`--classify-with side_sets` ignores them
+explicitly). The nodes of a side set are the vertices of its edges.
 
 Usage: make_coarse_mesh.py --fine-dir ../MISMIP --out-dir . -m 3
+       make_coarse_mesh.py --fine-dir ../MISMIP --out-dir ../MISMIP -m 1 --mesh-only   (the fine mesh)
 Requires numpy and netCDF4.
 """
 
@@ -43,7 +55,12 @@ def read_fine_mesh(fname):
         "node_num_map": f["node_num_map"][:].copy(),
         "ns": {},
         "ss": {},
+        "ns_names": [],
+        "ss_names": [],
     }
+    chars = lambda var: [netCDF4.chartostring(r) for r in var[:]]
+    mesh["ns_names"] = [str(s) for s in chars(f["ns_names"])]
+    mesh["ss_names"] = [str(s) for s in chars(f["ss_names"])]
     for k in range(1, len(f["ns_prop1"][:]) + 1):
         name = "node_ns%d" % k
         mesh["ns"][k] = f[name][:].copy() - 1 if name in f.variables else np.zeros(0, dtype=int)
@@ -105,7 +122,8 @@ def triangulate(rows, x):
 
 
 def side_sets(tris, rows):
-    """Elements and local sides (Exodus: 1 = nodes 1-2, 2 = 2-3, 3 = 3-1) of the boundary edges."""
+    """The boundary edges in three disjoint sets (see the docstring), as the elements and local sides
+    (Exodus: 1 = nodes 1-2, 2 = 2-3, 3 = 3-1) of their edges."""
     local = {1: (0, 1), 2: (1, 2), 3: (2, 0)}
     edge_owner = {}
     count = {}
@@ -115,23 +133,35 @@ def side_sets(tris, rows):
             count[key] = count.get(key, 0) + 1
             edge_owner[key] = (e, s)
     boundary = [key for key, c in count.items() if c == 1]
+    first = set(r[0] for r in rows)
     last = set(r[-1] for r in rows)
-    east = [key for key in boundary if key[0] in last and key[1] in last]
-    other = [key for key in boundary if key not in set(east)]
+    left = [key for key in boundary if key[0] in first and key[1] in first]
+    front = [key for key in boundary if key[0] in last and key[1] in last]
+    walls = [key for key in boundary if key not in set(left) and key not in set(front)]
 
     def as_ss(keys):
         es = sorted(edge_owner[key] for key in keys)
         return np.array([e for e, _ in es], dtype=int), np.array([s for _, s in es], dtype=int)
 
-    return {1: as_ss(boundary), 2: as_ss(other), 3: as_ss(east)}
+    return {1: as_ss(left), 2: as_ss(front), 3: as_ss(walls)}, boundary
 
 
-def node_sets(rows, nnodes):
+def node_sets(rows):
     first = [r[0] for r in rows]
     last_inner = [r[-1] for r in rows[1:-1]]
     lateral = list(rows[0][1:]) + list(rows[-1][1:])
-    return {1: np.arange(nnodes), 2: np.zeros(0, dtype=int),
-            3: np.array(first), 4: np.array(last_inner), 5: np.array(lateral)}
+    return {1: np.array(first), 2: np.array(last_inner), 3: np.array(lateral)}
+
+
+def check_partitions(tris, ns, ss, boundary):
+    """Nothing overlaps: the node sets partition the boundary nodes, the side sets the boundary edges."""
+    local = {1: (0, 1), 2: (1, 2), 3: (2, 0)}
+    edges = [set(tuple(sorted((tris[e][local[s][0]], tris[e][local[s][1]]))) for e, s in zip(*ss[k])) for k in sorted(ss)]
+    assert sum(len(x) for x in edges) == len(set().union(*edges)) == len(boundary)
+    assert set().union(*edges) == set(boundary)
+    nodes = [set(ns[k].tolist()) for k in sorted(ns)]
+    assert sum(len(x) for x in nodes) == len(set().union(*nodes))
+    assert set().union(*nodes) == set(v for e in boundary for v in e)
 
 
 def build(fine, m):
@@ -149,8 +179,10 @@ def build(fine, m):
     d1, d2 = p[tris[:, 1]] - p[tris[:, 0]], p[tris[:, 2]] - p[tris[:, 0]]
     area = 0.5 * (d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0])
     tris[area < 0] = tris[area < 0][:, [0, 2, 1]]
-    return {"x": xc, "y": yc, "connect": tris, "fine_ids": fine_ids,
-            "ns": node_sets(rows, len(xc)), "ss": side_sets(tris, rows)}
+    ns = node_sets(rows)
+    ss, boundary = side_sets(tris, rows)
+    check_partitions(tris, ns, ss, boundary)
+    return {"x": xc, "y": yc, "connect": tris, "fine_ids": fine_ids, "ns": ns, "ss": ss}
 
 
 def compare_with_fine(fine, rebuilt):
@@ -158,13 +190,23 @@ def compare_with_fine(fine, rebuilt):
     ok = np.array_equal(rebuilt["fine_ids"], np.arange(len(fine["x"])))
     tri = lambda c: set(tuple(sorted(t)) for t in c)
     ok &= tri(rebuilt["connect"]) == tri(fine["connect"])
-    for k in fine["ns"]:
-        ok &= set(rebuilt["ns"][k]) == set(fine["ns"][k])
     local = {1: (0, 1), 2: (1, 2), 3: (2, 0)}
     edges = lambda mesh, k: set(tuple(sorted((mesh["connect"][e][local[s][0]], mesh["connect"][e][local[s][1]])))
                                 for e, s in zip(*mesh["ss"][k]))
-    for k in fine["ss"]:
-        ok &= edges(rebuilt, k) == edges(fine, k)
+    fine_ns = dict(zip(fine["ns_names"], [set(fine["ns"][k]) for k in sorted(fine["ns"])]))
+    fine_ss = dict(zip(fine["ss_names"], [edges(fine, k) for k in sorted(fine["ss"])]))
+    # Node sets: boundary_node_set_1,2,3 are the same in the original layout and in this one
+    for k in (1, 2, 3):
+        ok &= fine_ns["boundary_node_set_%d" % k] == set(rebuilt["ns"][k])
+    left, front, walls = (edges(rebuilt, k) for k in (1, 2, 3))
+    if "boundary_side_set" in fine_ss:
+        # Original layout: boundary_side_set = whole boundary, _1 = all but the front, _2 = the front
+        ok &= fine_ss["boundary_side_set"] == left | front | walls
+        ok &= fine_ss["boundary_side_set_1"] == left | walls
+        ok &= fine_ss["boundary_side_set_2"] == front
+    else:
+        for k, side in zip((1, 2, 3), (left, front, walls)):
+            ok &= fine_ss["boundary_side_set_%d" % k] == side
     return ok
 
 
@@ -176,7 +218,8 @@ def write_exodus(fname, mesh, fine_fname, m):
     nn, ne = len(mesh["x"]), len(mesh["connect"])
     ns, ss = mesh["ns"], mesh["ss"]
 
-    info = ["MISMIP 2D test mesh coarsened by a factor %d from %s" % (m, os.path.basename(fine_fname)),
+    what = "MISMIP 2D test mesh" if m == 1 else "MISMIP 2D test mesh coarsened by a factor %d" % m
+    info = ["%s, from %s" % (what, os.path.basename(fine_fname)),
             "by make_coarse_mesh.py (tests/landIce/AsciiMeshes/MISMIP_coarse)."]
     f.createDimension("num_qa_rec", 1)
     f.createDimension("four", 4)
@@ -222,11 +265,11 @@ def write_exodus(fname, mesh, fine_fname, m):
     f.createVariable("ns_status", "i4", ("num_node_sets",))[:] = [1 if len(ns[k]) > 0 else 0 for k in sorted(ns)]
     v = f.createVariable("ns_prop1", "i4", ("num_node_sets",)); v.setncattr("name", "ID"); v[:] = sorted(ns)
     chars(f.createVariable("ns_names", "S1", ("num_node_sets", "len_name")),
-          ["node_set", "boundary_node_set_0", "boundary_node_set_1", "boundary_node_set_2", "boundary_node_set_3"], 33)
+          ["boundary_node_set_1", "boundary_node_set_2", "boundary_node_set_3"], 33)
     f.createVariable("ss_status", "i4", ("num_side_sets",))[:] = [1] * len(ss)
     v = f.createVariable("ss_prop1", "i4", ("num_side_sets",)); v.setncattr("name", "ID"); v[:] = sorted(ss)
     chars(f.createVariable("ss_names", "S1", ("num_side_sets", "len_name")),
-          ["boundary_side_set", "boundary_side_set_1", "boundary_side_set_2"], 33)
+          ["boundary_side_set_1", "boundary_side_set_2", "boundary_side_set_3"], 33)
     f.createVariable("coordx", "f8", ("num_nodes",))[:] = mesh["x"]
     f.createVariable("coordy", "f8", ("num_nodes",))[:] = mesh["y"]
     chars(f.createVariable("coor_names", "S1", ("num_dim", "len_name")), ["x", "y"], 33)
@@ -247,7 +290,7 @@ def write_exodus(fname, mesh, fine_fname, m):
     f.file_size = np.int32(1)
     f.maximum_name_length = np.int32(19)
     f.int64_status = np.int32(0)
-    f.title = "MISMIP 2D test mesh, coarsened by a factor %d" % m
+    f.title = what
     f.last_written_time = 0.0
     f.close()
     src.close()
@@ -283,6 +326,7 @@ def main():
     parser.add_argument("--fine-dir", default="../MISMIP")
     parser.add_argument("--out-dir", default=".")
     parser.add_argument("-m", type=int, default=3, help="coarsening factor (divides the number of rows - 1)")
+    parser.add_argument("--mesh-only", action="store_true", help="do not write the nodal fields")
     args = parser.parse_args()
 
     fine_fname = os.path.join(args.fine_dir, "mismip_2d.exo")
@@ -295,9 +339,13 @@ def main():
 
     coarse = build(fine, args.m)
     os.makedirs(args.out_dir, exist_ok=True)
-    write_exodus(os.path.join(args.out_dir, "mismip_2d.exo"), coarse, fine_fname, args.m)
-    write_fields(args.fine_dir, args.out_dir, coarse["fine_ids"], len(fine["x"]))
-    print("Coarse mesh (m = %d): %d nodes, %d triangles; node sets %s; side sets %s"
+    out_fname = os.path.join(args.out_dir, "mismip_2d.exo")
+    tmp_fname = out_fname + ".tmp"  # out_fname may be the fine mesh, which write_exodus reads
+    write_exodus(tmp_fname, coarse, fine_fname, args.m)
+    os.replace(tmp_fname, out_fname)
+    if not args.mesh_only:
+        write_fields(args.fine_dir, args.out_dir, coarse["fine_ids"], len(fine["x"]))
+    print("Mesh (m = %d): %d nodes, %d triangles; node sets %s; side sets %s"
           % (args.m, len(coarse["x"]), len(coarse["connect"]),
              [len(coarse["ns"][k]) for k in sorted(coarse["ns"])],
              [len(coarse["ss"][k][0]) for k in sorted(coarse["ss"])]))
