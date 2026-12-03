@@ -32,9 +32,10 @@ ANONYMOUS:
         Type: Scalar Response
         Name: Solution Average
     Dirichlet BCs:
-      SDBC on NS extruded_boundary_node_set_1 for DOF U0: 0.0
-      SDBC on NS extruded_boundary_node_set_1 for DOF U1: 0.0
-      SDBC on NS extruded_boundary_node_set_3 for DOF U1: 0.0
+      # Node sets named after the side sets (the vertices of their edges): left, and left + walls
+      SDBC on NS extruded_boundary_side_set_1 for DOF U0: 0.0
+      SDBC on NS extruded_boundary_side_set_1 for DOF U1: 0.0
+      SDBC on NS extruded_boundary_side_set_3 for DOF U1: 0.0
     Neumann BCs: {}
     LandIce BCs:
       Number: 2
@@ -102,7 +103,7 @@ ANONYMOUS:
         Mesh Creation Method: OshFile
         Input Filename: ../AsciiMeshes/MISMIP_coarse/mismip_2d.osh
         Number Of Time Derivatives: 1
-        Mark Parts: [boundary_side_set, boundary_side_set_1, boundary_side_set_2, boundary_node_set_1, boundary_node_set_3]
+        Mark Parts: [boundary_side_set_1, boundary_side_set_2, boundary_side_set_3]
         Mesh Adaptivity:
           Type: SPR # superconvergent patch recovery
           # The indicator is the effective strain rate computed by the FO problem;
