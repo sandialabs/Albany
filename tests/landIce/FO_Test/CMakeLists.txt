@@ -237,13 +237,15 @@ IF(NOT Kokkos_ENABLE_CUDA)
 ENDIF()
 
 # Adaptive-mesh MISMIP tests (Omega_h + SPR, indicator: effective strain rate).
-# The basal mesh is the coarse MISMIP mesh, converted from the exodus file to an osh file.
+# The basal mesh is the coarse MISMIP mesh, converted from the exodus file to an osh file. The
+# conversion classifies with the side sets only (the node sets cover the same boundary edges, so they
+# would be overwritten anyway): the inputs mark boundary_side_set_1/2/3 (left, front, walls).
 # A TIMEOUT bounds the run time, since adaptation can make a run much more expensive.
 # TODO: add a regression block to the yaml files once reference values are available.
 if (ALBANY_OMEGAH AND ALBANY_MESHFIELDS AND NOT (Kokkos_ENABLE_CUDA OR Kokkos_ENABLE_HIP OR Kokkos_ENABLE_SYCL))
   set (testNameMismipOsh ${testNameRoot}_MISMIP_CreateOsh)
   add_test (NAME ${testNameMismipOsh}
-        COMMAND ${OMEGAH_EXO2OSH} mismip_2d.exo mismip_2d.osh
+        COMMAND ${OMEGAH_EXO2OSH} --classify-with side_sets mismip_2d.exo mismip_2d.osh
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/../AsciiMeshes/MISMIP_coarse)
   set_tests_properties (${testNameMismipOsh} PROPERTIES
         LABELS "LandIce;Forward;Omega_h;Adaptation"
