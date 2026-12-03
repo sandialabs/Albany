@@ -13,6 +13,7 @@
 
 #include <Tempus_Stepper.hpp>
 #include <Tempus_StepperImplicit.hpp>
+#include <Thyra_NonlinearSolver_NOX.hpp>
 
 namespace {
 std::tuple<Teuchos::RCP<const Thyra_Vector>,
@@ -115,6 +116,22 @@ observeStartTimeStep(const Tempus::Integrator<ST>& integrator)
       auto stepper = integrator.getStepper();
       stepper->setModel(model_);
       stepper->initialize();
+
+      // The rebuilt NOX solver chains the "User Defined Pre/Post Operator" stored in its params
+      // with its own. With Row Sum scaling that is the previous solver's observer, whose scaling
+      // vector lives in the old residual space and makes the next solve throw. Drop it.
+      auto implicit_stepper = Teuchos::rcp_dynamic_cast<Tempus::StepperImplicit<ST>>(stepper);
+      if (Teuchos::nonnull(implicit_stepper)) {
+        auto nox_solver = Teuchos::rcp_dynamic_cast<Thyra::NOXNonlinearSolver>(implicit_stepper->getSolver());
+        if (Teuchos::nonnull(nox_solver)) {
+          auto nox_pl = nox_solver->getNonconstParameterList();
+          if (Teuchos::nonnull(nox_pl) && nox_pl->isSublist("Solver Options")) {
+            auto& solver_options = nox_pl->sublist("Solver Options");
+            solver_options.remove("User Defined Pre/Post Operator", false);
+            solver_options.remove("User Defined Merit Function", false);
+          }
+        }
+      }
     }
   }
 }
