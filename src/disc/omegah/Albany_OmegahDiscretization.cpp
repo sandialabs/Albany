@@ -842,8 +842,6 @@ checkForAdaptationImpl (const Teuchos::RCP<const Thyra_Vector>& solution ,
       const auto verbose = adapt_params.get<bool>("Verbose",false);
 
       if(verbose) {
-        //FIXME - should this be a per-rank output?
-        //      - does getSprSizeField have a reduction?
         std::cout << "SPR Computed Error: " << error
           << " Error Threshold: " << errorThreshold << '\n';
       }
