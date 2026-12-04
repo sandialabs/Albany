@@ -38,6 +38,9 @@ beyond x = 642.78.
 
 ## Using the meshes with Omega_h
 
+See `src/disc/omegah/README.md` for how Omega_h meshes handle node sets and side sets, and what
+they must satisfy. Here are the details for these meshes.
+
 The Omega_h converter (`exo2osh`) gives each boundary edge a single class id (the last set that
 contains it wins), and derives the class of each vertex from the edges around it. So only disjoint
 sets can be represented, which is why nothing overlaps in these meshes. A node set with *every* node
