@@ -208,9 +208,7 @@ if (BUILD_TRILINOS)
   if (NOT HAD_ERROR AND NOT BUILD_LIBS_NUM_ERRORS GREATER 0)
     # Wipe the old install first: "make install" never deletes files, so
     # headers a newer Trilinos no longer installs (or installs elsewhere) would
-    # linger and shadow the new ones. E.g., Kokkos 4 put mdspan in
-    # include/kokkos/mdspan, Kokkos 5 in include/mdspan, and the stale copy
-    # broke every Kokkos_Core.hpp include downstream.
+    # linger and shadow the new ones.
     MESSAGE("\nRemoving old Trilinos install in ${INSTALL_DIR} ...\n")
     file (REMOVE_RECURSE "${INSTALL_DIR}")
 
