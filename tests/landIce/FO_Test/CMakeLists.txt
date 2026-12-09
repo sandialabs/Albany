@@ -242,7 +242,7 @@ ENDIF()
 # would be overwritten anyway): the inputs mark boundary_side_set_1/2/3 (left, front, walls).
 # A TIMEOUT bounds the run time, since adaptation can make a run much more expensive.
 # TODO: add a regression block to the yaml files once reference values are available.
-if (ALBANY_OMEGAH AND ALBANY_MESHFIELDS AND NOT (Kokkos_ENABLE_CUDA OR Kokkos_ENABLE_HIP OR Kokkos_ENABLE_SYCL))
+if (ALBANY_OMEGAH AND ALBANY_MESHFIELDS)
   set (testNameMismipOsh ${testNameRoot}_MISMIP_CreateOsh)
   add_test (NAME ${testNameMismipOsh}
         COMMAND ${OMEGAH_EXO2OSH} --classify-with side_sets mismip_2d.exo mismip_2d.osh
