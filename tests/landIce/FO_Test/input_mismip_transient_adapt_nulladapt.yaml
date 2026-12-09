@@ -108,16 +108,6 @@ ANONYMOUS:
         Mesh Adaptivity:
           Type: Test # debug knobs, see OmegahDiscretization
           Null Adapt: true
-          # The indicator is the effective strain rate computed by the FO problem;
-          # it is large around the grounding line, where we want a finer mesh.
-          Indicator Field Name: effective_strain_rate
-          # NOTE: initial guesses (mesh units: km, coarse base mesh h~10km). Edge lengths are
-          # bounded to [h/2, 2h] so the mesh (and the direct solve) stays small.
-          Adapt Ratio: 1.0
-          Error Threshold: 0.05
-          Minimum Edge Length: 5.0
-          Maximum Edge Length: 20.0
-          Write VTK Files: false
           Verbose: true
         Required Fields Info:
           Number Of Fields: 4
