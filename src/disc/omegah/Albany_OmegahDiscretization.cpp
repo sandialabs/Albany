@@ -816,7 +816,7 @@ checkForAdaptationImpl (const Teuchos::RCP<const Thyra_Vector>& solution ,
       auto recoveredStrain = recoverLinearStrain(*mesh, effectiveStrain);
       mesh->add_tag<Omega_h::Real>(Omega_h::VERT, "recoveredStrain", 1, recoveredStrain,
           false, Omega_h::ArrayType::VectorND);
-      addEffectiveStrainRateTag(*mesh, effectiveStrain, indicator_name);
+      addEffectiveStrainRateTag(*mesh, effectiveStrain, indicator_name + "_ghosted");
 
       const auto MeshDim = 2;
       const auto ShapeOrder = 1;
@@ -842,8 +842,6 @@ checkForAdaptationImpl (const Teuchos::RCP<const Thyra_Vector>& solution ,
       const auto verbose = adapt_params.get<bool>("Verbose",false);
 
       if(verbose) {
-        //FIXME - should this be a per-rank output?
-        //      - does getSprSizeField have a reduction?
         std::cout << "SPR Computed Error: " << error
           << " Error Threshold: " << errorThreshold << '\n';
       }

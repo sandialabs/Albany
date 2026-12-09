@@ -73,8 +73,8 @@ else ()
   FetchContent_Declare (
     MeshFields
     GIT_REPOSITORY git@github.com:SCOREC/meshFields
-    # Pinned commit (update deliberately): main as of 2026-11-18
-    GIT_TAG        d760b7ec2ea732c4943fd13d3995d95adaa8e285
+    # Pinned commit (update deliberately): main as of 2026-12-08
+    GIT_TAG        0797ba6a6c41e53e34758636795a85a11df57b6f
     OVERRIDE_FIND_PACKAGE
     SYSTEM
   )

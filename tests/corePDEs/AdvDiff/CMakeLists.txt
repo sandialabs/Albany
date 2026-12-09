@@ -64,9 +64,7 @@ IF(NOT ALBANY_PARALLEL_ONLY AND ALBANY_IFPACK2)
       set_tests_properties(${testBaseName}_Serial PROPERTIES LABELS
         "Demo;Forward;Serial;Adapt;Omega_h")
 
-      configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_2d_adapt_omegah_2proc.yaml
-                     ${CMAKE_CURRENT_BINARY_DIR}/input_2d_adapt_omegah_2proc.yaml COPYONLY)
-      add_test(${testBaseName}_2proc ${Albany2.exe} input_2d_adapt_omegah_2proc.yaml)
+      add_test(${testBaseName}_2proc ${Albany2.exe} input_2d_adapt_omegah.yaml)
       set_tests_properties(${testBaseName}_2proc PROPERTIES LABELS
         "Demo;Forward;Adapt;Omega_h")
     ENDIF()
