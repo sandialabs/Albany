@@ -448,22 +448,15 @@ if (ALBANY_OMEGAH)
     set (testName ${testNameRoot}_Humboldt_Transient_Omega_h_Adapt_3t)
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_fo_humboldt_transient_omegah_adapt_3t.yaml
                     ${CMAKE_CURRENT_BINARY_DIR}/input_fo_humboldt_transient_omegah_adapt_3t.yaml)
-    add_test(${testName} ${SerialAlbany.exe} input_fo_humboldt_transient_omegah_adapt_3t.yaml)
+    if (MAX_MPI_RANKS GREATER 4)
+      set(adaptRanks 4) # the test mesh is small, more ranks is not beneficial
+    else()
+      set(adaptRanks ${MAX_MPI_RANKS})
+    endif()
+    set(AlbanyAdapt.exe ${MPIEX} ${MPIPRE} ${MPINPF} ${adaptRanks} ${MPIPOST} ${AlbanyPath} ${KOKKOS_NDEVICES})
+    add_test(${testName} ${AlbanyAdapt.exe} input_fo_humboldt_transient_omegah_adapt_3t.yaml)
     set_tests_properties(${testName}  PROPERTIES
       LABELS "LandIce;Forward;Omega_h;MeshFields;Adaptation")
-
-    # Same problem on at most four MPI ranks
-    if (MPIMNP GREATER 4)
-      set(adaptRanks 4)
-    else()
-      set(adaptRanks ${MPIMNP})
-    endif()
-    if (adaptRanks GREATER 1)
-      set(AlbanyAdapt.exe ${MPIEX} ${MPIPRE} ${MPINPF} ${adaptRanks} ${MPIPOST} ${AlbanyPath} ${KOKKOS_NDEVICES})
-      add_test(${testName}_np${adaptRanks} ${AlbanyAdapt.exe} input_fo_humboldt_transient_omegah_adapt_3t.yaml)
-      set_tests_properties(${testName}_np${adaptRanks}  PROPERTIES
-        LABELS "LandIce;Forward;Omega_h;MeshFields;Adaptation")
-    endif()
   endif()
 
 endif()
