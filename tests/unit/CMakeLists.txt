@@ -104,6 +104,11 @@ create_unit_test (NAME    TimeAxis
                   SOURCES TimeAxis.cpp
                   SERIAL_ONLY)
 
+# Time series fields: blending of remapped snapshots, and their cache
+create_unit_test (NAME    TimeSeriesField
+                  PREFIX  ${dirName}
+                  SOURCES TimeSeriesField.cpp)
+
 #####################################################################
 
 add_subdirectory(disc)
