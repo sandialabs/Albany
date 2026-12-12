@@ -3114,6 +3114,30 @@ Application::evaluateResidual_HessVecProd_pp(
 }
 
 void
+Application::updateTimeDependentInputs(double const current_time)
+{
+  if (Teuchos::is_null(disc) || not disc->hasTimeDependentInputs()) {
+    return;
+  }
+
+  // Exact comparison on purpose: the same time gives the same input values.
+  // The first call always updates.
+  double const this_time = fixTime(current_time);
+  if (time_dependent_inputs_time_.has_value() && *time_dependent_inputs_time_ == this_time) {
+    return;
+  }
+
+  const auto changed = disc->updateTimeDependentInputs(this_time);
+  time_dependent_inputs_time_ = this_time;
+
+  if (not changed.empty()) {
+    // Evaluated fields that depend on these inputs may have been saved by the memoizer.
+    // This happens at most once per new time, so don't print a message every time.
+    phxSetup->reboot_memoizer(/* verbose = */ false);
+  }
+}
+
+void
 Application::evaluateStateFieldManager(
     const double             current_time,
     const Thyra_MultiVector& x,
@@ -3142,6 +3166,10 @@ Application::evaluateStateFieldManager(
     Teuchos::Ptr<const Thyra_MultiVector> dxdp )
 {
   TEUCHOS_FUNC_TIME_MONITOR("Albany Fill: State Residual");
+
+  // Observers call this directly, not through the model evaluator
+  updateTimeDependentInputs(current_time);
+
   {
     std::string evalName = PHAL::evalName<PHAL::AlbanyTraits::Residual>("SFM",0);
     if (!phxSetup->contain_eval(evalName)) {

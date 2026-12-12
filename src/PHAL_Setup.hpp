@@ -43,7 +43,7 @@ public:
   bool memoizer_for_params_active() const;
 
   //! Reboot memoizer (all fields are unsaved on next eval)
-  void reboot_memoizer();
+  void reboot_memoizer(const bool verbose = true);
 
   //! Setup data before app evaluation functions are called
   void pre_eval();
