@@ -202,9 +202,6 @@ IossSTKMeshStruct(const Teuchos::RCP<Teuchos::ParameterList>& params_,
       MeshType::Unstructured, ctd, numDim, nsNames, ssNames,
       worksetSize, partVec[0]->name(), ebNameToIndex));
 
-  const Ioss::Region& inputRegion = *(mesh_data->get_input_ioss_region());
-  m_solutionFieldHistoryDepth = inputRegion.get_property("state_count").get_int();
-
   // Upon request, add a nodeset for each sideset
   if (params->get<bool>("Build Node Sets From Side Sets",false))
   {
@@ -528,25 +525,6 @@ IossSTKMeshStruct::loadOrSetCoordinates3d()
     }
     setDefaultCoordinates3d();
   }
-}
-
-double
-IossSTKMeshStruct::getSolutionFieldHistoryStamp(int step) const
-{
-  TEUCHOS_ASSERT(step >= 0 && step < m_solutionFieldHistoryDepth);
-
-  const int index = step + 1; // 1-based step indexing
-  const Ioss::Region &  inputRegion = *(mesh_data->get_input_ioss_region());
-  return inputRegion.get_state_time(index);
-}
-
-void
-IossSTKMeshStruct::loadSolutionFieldHistory(int step)
-{
-  TEUCHOS_ASSERT(step >= 0 && step < m_solutionFieldHistoryDepth);
-
-  const int index = step + 1; // 1-based step indexing
-  mesh_data->read_defined_input_fields(index);
 }
 
 Teuchos::RCP<const Teuchos::ParameterList>

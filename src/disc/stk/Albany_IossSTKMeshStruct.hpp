@@ -34,10 +34,6 @@ namespace Albany {
 
     void setBulkData (const Teuchos::RCP<const Teuchos_Comm>& comm);
 
-    int getSolutionFieldHistoryDepth() const {return m_solutionFieldHistoryDepth;}
-    double getSolutionFieldHistoryStamp(int step) const;
-    void loadSolutionFieldHistory(int step);
-
     //! Flag if solution has a restart values -- used in Init Cond
     bool hasRestartSolution() const {return m_hasRestartSolution;}
 
@@ -60,7 +56,6 @@ namespace Albany {
 
     bool m_hasRestartSolution = false;
     double m_restartDataTime;
-    int m_solutionFieldHistoryDepth = 0;
 
   };
 

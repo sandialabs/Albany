@@ -167,22 +167,6 @@ struct AbstractSTKMeshStruct : public AbstractMeshStruct
 
   int num_time_deriv;
 
-  // Solution history
-  virtual int
-  getSolutionFieldHistoryDepth() const
-  {
-    return 0;
-  }  // No history by default
-  virtual double
-  getSolutionFieldHistoryStamp(int /* step */) const
-  {
-    return Teuchos::ScalarTraits<double>::nan();
-  }  // Dummy value
-  virtual void
-  loadSolutionFieldHistory(int /* step */)
-  { /* Does nothing by default */
-  }
-
   //! Flag if solution has a restart values -- used in Init Cond
   virtual bool
   hasRestartSolution() const = 0;
