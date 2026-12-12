@@ -14,6 +14,7 @@
 #include "Albany_MeshSpecs.hpp"
 #include "Albany_LayeredMeshNumbering.hpp"
 #include "Albany_AbstractMeshFieldAccessor.hpp"
+#include "Albany_TimeDependentInputManager.hpp"
 
 #include "Shards_CellTopology.hpp"
 #include "Albany_Layouts.hpp"
@@ -65,10 +66,17 @@ struct AbstractMeshStruct {
     {
       throw std::runtime_error("Error! This mesh struct does not override loadRequiredInputFields.\n");
     }
+
+    //! The input fields of this mesh that change in time (null if there are none).
+    //! Built by loadRequiredInputFields.
+    Teuchos::RCP<TimeDependentInputManager> getTimeDependentInputs () const { return m_td_inputs; }
+
   protected:
 
     bool m_field_data_set = false;
     bool m_bulk_data_set = false;
+
+    Teuchos::RCP<TimeDependentInputManager> m_td_inputs;
 };
 
 } // Namespace Albany

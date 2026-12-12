@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <typeinfo>
 
 #include "Intrepid2_HGRAD_LINE_C1_FEM.hpp"
 #include "Intrepid2_HGRAD_LINE_Cn_FEM.hpp"
@@ -611,7 +612,8 @@ computeField (const std::string& field_name,
               const Kokkos::View<double**,typename DeviceView1d<double>::memory_space>& z,
               const Teuchos::RCP<const Thyra_VectorSpace>& entities_vs,
               bool nodal, bool scalar, bool layered,
-              const Teuchos::RCP<Teuchos::FancyOStream>& out)
+              const Teuchos::RCP<Teuchos::FancyOStream>& out,
+              const double t)
 {
 #ifdef ALBANY_PANZER_EXPR_EVAL
   // Only nodal fields allowed, no layered fields
@@ -666,12 +668,16 @@ computeField (const std::string& field_name,
   // Set up the expression parser
   panzer::Expr::Eval<double**,layout,exec_space> eval;
   using const_view_type = decltype(eval)::const_view_type;
+  using const_single_view_type = decltype(eval)::const_single_view_type;
   set_cmath_functions(eval);
   eval.set("x",x);
   if (y.data()!=nullptr)
     eval.set("y",y);
   if (z.data()!=nullptr)
     eval.set("z",z);
+  // The time (same name as in ExprEvalSDBC). Expressions using it are updated in time
+  // by the TimeDependentInputManager; at mesh creation, they are evaluated at t=0.
+  eval.set("t",t);
 
   // Start by reading the parameters used in the field expression(s)
   Teuchos::any result;
@@ -682,9 +688,17 @@ computeField (const std::string& field_name,
   // Parse and evaluate all the expressions
   for (int idim=0; idim<field_dim; ++idim) {
     eval.read_string(result,expressions[num_expr_params+idim],"field expression");
-    auto result_view = Teuchos::any_cast<const_view_type>(result);
-    auto result_view_1d = DeviceView1d<const double>(result_view.data(),result_view.extent_int(0));
-    Kokkos::deep_copy(getNonconstDeviceData(field_mv->col(idim)),result_view_1d);
+    if (result.type()==typeid(const_single_view_type)) {
+      // The expression does not depend on x, y, z (e.g., 'sin(t)'): one value for all entities
+      auto result_single = Teuchos::any_cast<const_single_view_type>(result);
+      double value;
+      Kokkos::deep_copy(value,result_single);
+      field_mv->col(idim)->assign(value);
+    } else {
+      auto result_view = Teuchos::any_cast<const_view_type>(result);
+      auto result_view_1d = DeviceView1d<const double>(result_view.data(),result_view.extent_int(0));
+      Kokkos::deep_copy(getNonconstDeviceData(field_mv->col(idim)),result_view_1d);
+    }
   }
 #else
   TEUCHOS_TEST_FOR_EXCEPTION(true, std::logic_error, "Error! Cannot read the field from a mathematical expression, since PanzerExprEval package was not found in Trilinos.\n");

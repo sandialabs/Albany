@@ -446,6 +446,17 @@ void ExtrudedDiscretization::computeCoordinates ()
   std::string thickness_name = m_disc_params->get<std::string>("Thickness Field Name","thickness");
   std::string surface_height_name = m_disc_params->get<std::string>("Surface Height Field Name","surface_height");
 
+  // The 3d coordinates are computed from these two fields only when the mesh is (re)built,
+  // so they cannot change in time
+  const auto basal_td_inputs = basal_mesh->getTimeDependentInputs();
+  if (Teuchos::nonnull(basal_td_inputs)) {
+    for (const auto& name : {thickness_name, surface_height_name}) {
+      TEUCHOS_TEST_FOR_EXCEPTION (basal_td_inputs->hasField(name), std::runtime_error,
+          "[ExtrudedDiscretization] Error! The basal field '" << name << "' defines the 3d geometry,\n"
+          "  so it cannot depend on time. Remove 't' from its 'Field Expression'.\n");
+    }
+  }
+
   auto surf_height = Thyra::createMember(basal_node_dof_mgr->ov_vs());
   auto thickness   = Thyra::createMember(basal_node_dof_mgr->ov_vs());
   basal_mesh->get_field_accessor()->fillVector(*surf_height,surface_height_name,basal_node_dof_mgr, true);
@@ -811,15 +822,9 @@ ExtrudedDiscretization::computeWorksetInfo()
   m_extruded_mesh->get_extruded_field_accessor()->setWorksetElements(m_workset_elements);
   m_extruded_mesh->get_extruded_field_accessor()->setElemWorksetIdx(m_elem_ws_idx);
 
-  // Extrude/interpolate basal fields
-  const auto& extrude_names = m_disc_params->get<Teuchos::Array<std::string>>("Extrude Basal Fields",{});
-  const auto& interpolate_names = m_disc_params->get<Teuchos::Array<std::string>>("Interpolate Basal Layered Fields",{});
-  auto emfa = Teuchos::rcp_dynamic_cast<ExtrudedMeshFieldAccessor>(m_extruded_mesh->get_field_accessor());
-  emfa->extrudeBasalFields(extrude_names);
-
   // Interpolating into 3d QuadPoint states requires the vertical reference coords of the
   // cell cubature points. The problem (if needed) stores the cubature in the disc params.
-  std::vector<double> qp_ref_z;
+  m_qp_ref_z.clear();
   using cub_ptr_t = Teuchos::RCP<Intrepid2::Cubature<PHX::Device,RealType,RealType>>;
   if (m_disc_params->isType<cub_ptr_t>("Cell Cubature")) {
     const auto cub = m_disc_params->get<cub_ptr_t>("Cell Cubature");
@@ -829,12 +834,67 @@ ExtrudedDiscretization::computeWorksetInfo()
     Kokkos::DynRankView<RealType,PHX::Device> weights("weights",num_qps);
     cub->getCubature(points,weights);
     auto points_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),points);
-    qp_ref_z.resize(num_qps);
+    m_qp_ref_z.resize(num_qps);
     for (int iq=0; iq<num_qps; ++iq) {
-      qp_ref_z[iq] = points_h(iq,cub_dim-1); // The extrusion direction is the last one
+      m_qp_ref_z[iq] = points_h(iq,cub_dim-1); // The extrusion direction is the last one
     }
   }
-  emfa->interpolateBasalLayeredFields(interpolate_names,qp_ref_z);
+
+  // Extrude/interpolate basal fields
+  const auto& extrude_names = m_disc_params->get<Teuchos::Array<std::string>>("Extrude Basal Fields",{});
+  const auto& interpolate_names = m_disc_params->get<Teuchos::Array<std::string>>("Interpolate Basal Layered Fields",{});
+  extrudeBasalStates(extrude_names,interpolate_names,true);
+}
+
+void ExtrudedDiscretization::
+extrudeBasalStates (const Teuchos::Array<std::string>& extrude_names,
+                    const Teuchos::Array<std::string>& interpolate_names,
+                    const bool verbose)
+{
+  auto emfa = Teuchos::rcp_dynamic_cast<ExtrudedMeshFieldAccessor>(m_extruded_mesh->get_field_accessor());
+  emfa->extrudeBasalFields(extrude_names,verbose);
+  emfa->interpolateBasalLayeredFields(interpolate_names,m_qp_ref_z,verbose);
+}
+
+void ExtrudedDiscretization::
+updateExtrudedStates (const std::set<std::string>& basal_names)
+{
+  auto select = [&](const std::string& list_name) {
+    Teuchos::Array<std::string> selected;
+    for (const auto& name : m_disc_params->get<Teuchos::Array<std::string>>(list_name,{})) {
+      if (basal_names.count(name)==1) {
+        selected.push_back(name);
+      }
+    }
+    return selected;
+  };
+  const auto extrude_names = select("Extrude Basal Fields");
+  const auto interpolate_names = select("Interpolate Basal Layered Fields");
+  if (extrude_names.size()>0 or interpolate_names.size()>0) {
+    extrudeBasalStates(extrude_names,interpolate_names,false);
+  }
+}
+
+std::set<std::string> ExtrudedDiscretization::
+updateTimeDependentInputs (const double t)
+{
+  // The basal disc updates the basal states (it is also the disc of 'basalside' and 'upperside')
+  auto changed = m_basal_disc->updateTimeDependentInputs(t);
+  if (not changed.empty()) {
+    updateExtrudedStates(changed);
+  }
+
+  // Other side discs, if any, update their own states
+  std::set<const AbstractDiscretization*> done = {this, m_basal_disc.get()};
+  for (const auto& it : sideSetDiscretizations) {
+    const auto& ss_disc = it.second;
+    if (not done.insert(ss_disc.get()).second) {
+      continue;
+    }
+    const auto ss_changed = ss_disc->updateTimeDependentInputs(t);
+    changed.insert(ss_changed.begin(),ss_changed.end());
+  }
+  return changed;
 }
 
 void

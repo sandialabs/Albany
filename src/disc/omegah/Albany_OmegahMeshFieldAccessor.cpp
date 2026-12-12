@@ -267,14 +267,15 @@ void OmegahMeshFieldAccessor::createStateArrays (const WorksetArray<int>& workse
   }
 }
 
-void OmegahMeshFieldAccessor::transferNodeStatesToElemStates ()
+void OmegahMeshFieldAccessor::
+transferNodeStatesToElemStates (const std::set<std::string>& names)
 {
   auto elem_nodes_h = hostRead(OmegahGhost::getDownAdjacentEntsInClosureOfOwnedElms(*m_mesh, Omega_h::VERT));
   int num_elem_nodes = Omega_h::element_degree(m_mesh->family(), m_mesh->dim(), 0);
   int num_ws = elemStateArrays.size();
 
   for (const auto& st : nodal_sis) {
-    if (st->entity==StateStruct::NodalData)
+    if (st->entity==StateStruct::NodalData or names.count(st->name)==0)
       continue;
     const auto& dim = st->dim;
     const auto rank = st->dim.size();
@@ -597,6 +598,17 @@ removeVertexTag (const std::string& name)
   if (m_mesh->has_tag(0,name)) {
     m_mesh->remove_tag(0,name);
   }
+}
+
+void OmegahMeshFieldAccessor::syncTag (const std::string& name)
+{
+  auto& handle = m_tags.at(name);
+  m_mesh->sync_tag(handle.ent_dim,name);
+
+  // sync_tag stored the result in a new array: copy it back into ours, and share ours again
+  auto tag = m_mesh->get_tag<ST>(handle.ent_dim,name);
+  Kokkos::deep_copy(handle.array.view(),tag->array().view());
+  m_mesh->set_tag(handle.ent_dim,name,Omega_h::read(handle.array));
 }
 
 void OmegahMeshFieldAccessor::reset_mesh_tags ()

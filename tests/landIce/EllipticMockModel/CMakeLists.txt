@@ -20,6 +20,16 @@ if (ALBANY_IFPACK2)
   set_tests_properties(${testName}_fwd
                         PROPERTIES
                         LABELS "LandIce; Forward")
+
+  # Same as the forward test, with a time-dependent input evaluated at 'Steady Evaluation Time'
+  if (ALBANY_PANZER_EXPR_EVAL)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_slab_mockmodel_fwd_steady_time.yaml
+                    ${CMAKE_CURRENT_BINARY_DIR}/input_slab_mockmodel_fwd_steady_time.yaml COPYONLY)
+    add_test(${testName}_fwd_steady_time ${Albany.exe} input_slab_mockmodel_fwd_steady_time.yaml)
+    set_tests_properties(${testName}_fwd_steady_time
+                          PROPERTIES
+                          LABELS "LandIce; Forward")
+  endif()
                         
       
                         

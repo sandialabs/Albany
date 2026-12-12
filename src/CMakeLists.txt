@@ -130,6 +130,7 @@ list (APPEND SOURCES
   utility/Albany_LinearOpWithSolveDecorators.cpp
   utility/Albany_StringUtils.cpp
   utility/Albany_ThyraCrsMatrixFactory.cpp
+  utility/Albany_TimeAxis.cpp
   # utility/Albany_ThyraBlockedCrsMatrixFactory.cpp
   utility/Albany_ThyraUtils.cpp
   utility/Albany_TpetraThyraUtils.cpp
@@ -151,6 +152,7 @@ list (APPEND HEADERS
   # utility/Albany_ThyraBlockedCrsMatrixFactory.hpp
   utility/Albany_ThyraUtils.hpp
   utility/Albany_TpetraThyraUtils.hpp
+  utility/Albany_TimeAxis.hpp
   )
 
 option (ALBANY_BUILD_XML_YAML_CONVERTERS "Whether to build albany xml-yaml converter utils" OFF)
@@ -241,6 +243,7 @@ list (APPEND SOURCES
   disc/Albany_MeshSpecs.cpp
   disc/Albany_DOFManager.cpp
   disc/Albany_DiscretizationUtils.cpp
+  disc/Albany_TimeDependentInputManager.cpp
   disc/extruded/Albany_ExtrudedConnManager.cpp
   disc/extruded/Albany_ExtrudedDiscretization.cpp
   disc/extruded/Albany_ExtrudedMesh.cpp
@@ -255,6 +258,7 @@ list (APPEND HEADERS
   disc/Albany_MeshSpecs.hpp
   disc/Albany_ConnManager.hpp
   disc/Albany_DOFManager.hpp
+  disc/Albany_TimeDependentInputManager.hpp
   disc/extruded/Albany_ExtrudedConnManager.hpp
   disc/extruded/Albany_ExtrudedDiscretization.hpp
   disc/extruded/Albany_ExtrudedMesh.hpp

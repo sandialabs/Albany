@@ -13,6 +13,53 @@ AbstractDiscretization(const Teuchos::RCP<Teuchos::ParameterList>& discParams)
       "Error! Input parameter list must be a valid pointer.\n");
 }
 
+bool AbstractDiscretization::
+hasTimeDependentInputs () const
+{
+  const auto mesh = getMeshStruct();
+  if (Teuchos::nonnull(mesh) and Teuchos::nonnull(mesh->getTimeDependentInputs())) {
+    return true;
+  }
+  for (const auto& it : sideSetDiscretizations) {
+    if (it.second.get()!=this and it.second->hasTimeDependentInputs()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::set<std::string> AbstractDiscretization::
+updateTimeDependentInputs (const double t)
+{
+  std::set<std::string> changed;
+
+  // The inputs of this mesh: store the new values in the mesh, then copy them in the elem states
+  const auto mesh = getMeshStruct();
+  Teuchos::RCP<TimeDependentInputManager> td_inputs;
+  if (Teuchos::nonnull(mesh)) {
+    td_inputs = mesh->getTimeDependentInputs();
+  }
+  if (Teuchos::nonnull(td_inputs)) {
+    changed = td_inputs->update(t);
+    if (not changed.empty()) {
+      mesh->get_field_accessor()->transferNodeStatesToElemStates(changed);
+    }
+  }
+
+  // Side discretizations update their own states. The same disc may be listed under more
+  // than one side set name, but it must be updated only once.
+  std::set<const AbstractDiscretization*> done = {this};
+  for (const auto& it : sideSetDiscretizations) {
+    const auto& ss_disc = it.second;
+    if (not done.insert(ss_disc.get()).second) {
+      continue;
+    }
+    const auto ss_changed = ss_disc->updateTimeDependentInputs(t);
+    changed.insert(ss_changed.begin(),ss_changed.end());
+  }
+  return changed;
+}
+
 void AbstractDiscretization::
 writeSolution (const Thyra_Vector& soln,
                const Teuchos::RCP<const Thyra_MultiVector>& soln_dxdp,

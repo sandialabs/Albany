@@ -3,6 +3,9 @@
 #include "Albany_GlobalLocalIndexer.hpp"
 #include "Albany_Macros.hpp"
 
+#include "Teuchos_oblackholestream.hpp"
+#include "Teuchos_VerboseObject.hpp"
+
 #include <algorithm>
 
 namespace Albany {
@@ -230,6 +233,12 @@ void ExtrudedMeshFieldAccessor::
 transferNodeStatesToElemStates ()
 {
   m_basal_field_accessor->transferNodeStatesToElemStates();
+}
+
+void ExtrudedMeshFieldAccessor::
+transferNodeStatesToElemStates (const std::set<std::string>& basal_names)
+{
+  m_basal_field_accessor->transferNodeStatesToElemStates(basal_names);
 }
 
 void ExtrudedMeshFieldAccessor::
@@ -488,9 +497,12 @@ ExtrudedMeshFieldAccessor::locate3dElem (const int elem_lid, const char* caller)
   return {wsidx.ws, wsidx.idx};
 }
 
-void ExtrudedMeshFieldAccessor::extrudeBasalFields (const Teuchos::Array<std::string>& basal_fields)
+void ExtrudedMeshFieldAccessor::
+extrudeBasalFields (const Teuchos::Array<std::string>& basal_fields,
+                    const bool verbose)
 {
-  auto out = Teuchos::VerboseObjectBase::getDefaultOStream();
+  auto out = verbose ? Teuchos::VerboseObjectBase::getDefaultOStream()
+                     : Teuchos::fancyOStream(Teuchos::rcp(new Teuchos::oblackholestream()));
   const auto& basal_states = m_basal_field_accessor->getElemStates();
   const int num_ws = basal_states.size();
   const int num_elem_layers = m_elem_numbering_lid->numLayers;
@@ -575,9 +587,11 @@ void ExtrudedMeshFieldAccessor::extrudeBasalFields (const Teuchos::Array<std::st
 
 void ExtrudedMeshFieldAccessor::
 interpolateBasalLayeredFields (const Teuchos::Array<std::string>& basal_fields,
-                               const std::vector<double>& qp_ref_z)
+                               const std::vector<double>& qp_ref_z,
+                               const bool verbose)
 {
-  auto out = Teuchos::VerboseObjectBase::getDefaultOStream();
+  auto out = verbose ? Teuchos::VerboseObjectBase::getDefaultOStream()
+                     : Teuchos::fancyOStream(Teuchos::rcp(new Teuchos::oblackholestream()));
   *out << "[ExtrudedMeshFieldAccessor] Interpolating basal fields...\n";
 
   const auto& basal_states = m_basal_field_accessor->getElemStates();

@@ -15,6 +15,7 @@
 #include "Albany_Gather.hpp"
 #include "Albany_CommUtils.hpp"
 #include "Albany_Utils.hpp"
+#include "Albany_StringUtils.hpp"
 
 #include "Albany_OrdinarySTKFieldContainer.hpp"
 
@@ -572,13 +573,8 @@ loadRequiredInputFields (const Teuchos::RCP<const Teuchos_Comm>& comm,
     return;
 
   // Load required fields
-  stk::mesh::Selector select_owned_in_part = stk::mesh::Selector(metaData->universal_part()) & stk::mesh::Selector(metaData->locally_owned_part());
-
-  stk::mesh::Selector select_overlap_in_part = stk::mesh::Selector(metaData->universal_part()) & (stk::mesh::Selector(metaData->locally_owned_part()) | stk::mesh::Selector(metaData->globally_shared_part()));
-
-  std::vector<stk::mesh::Entity> nodes, elems;
-  stk::mesh::get_selected_entities(select_overlap_in_part, bulkData->buckets(stk::topology::NODE_RANK), nodes);
-  stk::mesh::get_selected_entities(select_owned_in_part, bulkData->buckets(stk::topology::ELEM_RANK), elems);
+  const auto nodes = getInputFieldsEntities(true);
+  const auto elems = getInputFieldsEntities(false);
 
   Teuchos::Array<GO> nodeIndices(nodes.size()), elemIndices(elems.size());
   for (unsigned int i = 0; i < nodes.size(); ++i) {
@@ -762,35 +758,119 @@ loadRequiredInputFields (const Teuchos::RCP<const Teuchos_Comm>& comm,
       TEUCHOS_TEST_FOR_EXCEPTION (true, std::logic_error, "Error! No means were specified for loading field '" + fname + "'.\n");
     }
 
-    auto field_mv_view = getLocalData(field_mv.getConst());
-
     //Now we have to stuff the vector in the mesh data
-    using SFT = AbstractSTKFieldContainer::STKFieldType;
-    stk::topology::rank_t entity_rank = nodal ? stk::topology::NODE_RANK : stk::topology::ELEM_RANK;
-    SFT* stk_field = metaData->get_field<double> (entity_rank, fname);
-    TEUCHOS_TEST_FOR_EXCEPTION (stk_field==nullptr, std::logic_error,
-                                "Error! Field " << fname << " not present (perhaps is not '" << ftype << "'?).\n");
+    setInputFieldOnMesh (fname, ftype, nodal, entities, vs, *field_mv);
+  }
 
-    stk::mesh::EntityId gid;
-    LO lid;
-    auto indexer = createGlobalLocalIndexer(vs);
-    const int num_components = field_mv_view.size();
-    for (unsigned int i(0); i<entities.size(); ++i) {
-      double* values = stk::mesh::field_data(*stk_field, entities[i]);
+  // Some of these fields may change in time
+  addTimeDependentInputs(comm,req_fields_info);
+}
 
-      // The number of components comes from the input (e.g., a file header): it must fit the mesh field
-      const int field_size = stk::mesh::field_scalars_per_entity(*stk_field, entities[i]);
-      TEUCHOS_TEST_FOR_EXCEPTION (num_components>field_size, std::runtime_error,
-          "Error! Field '" << fname << "' was loaded with " << num_components << " components,\n"
-          "       but the mesh field only stores " << field_size << " values per entity.\n");
+std::vector<stk::mesh::Entity> GenericSTKMeshStruct::
+getInputFieldsEntities (const bool nodal) const
+{
+  stk::mesh::Selector select_owned_in_part = stk::mesh::Selector(metaData->universal_part()) & stk::mesh::Selector(metaData->locally_owned_part());
 
-      gid = bulkData->identifier(entities[i]) - 1;
-      lid = indexer->getLocalElement(GO(gid));
-      for (int iDim(0); iDim<num_components; ++iDim) {
-        values[iDim] = field_mv_view[iDim][lid];
-      }
+  stk::mesh::Selector select_overlap_in_part = stk::mesh::Selector(metaData->universal_part()) & (stk::mesh::Selector(metaData->locally_owned_part()) | stk::mesh::Selector(metaData->globally_shared_part()));
+
+  std::vector<stk::mesh::Entity> entities;
+  if (nodal) {
+    stk::mesh::get_selected_entities(select_overlap_in_part, bulkData->buckets(stk::topology::NODE_RANK), entities);
+  } else {
+    stk::mesh::get_selected_entities(select_owned_in_part, bulkData->buckets(stk::topology::ELEM_RANK), entities);
+  }
+  return entities;
+}
+
+void GenericSTKMeshStruct::
+setInputFieldOnMesh (const std::string& fname,
+                     const std::string& ftype,
+                     const bool nodal,
+                     const std::vector<stk::mesh::Entity>& entities,
+                     const Teuchos::RCP<const Thyra_VectorSpace>& field_vs,
+                     const Thyra_MultiVector& field_mv)
+{
+  auto field_mv_view = getLocalData(field_mv);
+
+  using SFT = AbstractSTKFieldContainer::STKFieldType;
+  stk::topology::rank_t entity_rank = nodal ? stk::topology::NODE_RANK : stk::topology::ELEM_RANK;
+  SFT* stk_field = metaData->get_field<double> (entity_rank, fname);
+  TEUCHOS_TEST_FOR_EXCEPTION (stk_field==nullptr, std::logic_error,
+                              "Error! Field " << fname << " not present (perhaps is not '" << ftype << "'?).\n");
+
+  stk::mesh::EntityId gid;
+  LO lid;
+  auto indexer = createGlobalLocalIndexer(field_vs);
+  const int num_components = field_mv_view.size();
+  for (unsigned int i(0); i<entities.size(); ++i) {
+    double* values = stk::mesh::field_data(*stk_field, entities[i]);
+
+    // The number of components comes from the input (e.g., a file header): it must fit the mesh field
+    const int field_size = stk::mesh::field_scalars_per_entity(*stk_field, entities[i]);
+    TEUCHOS_TEST_FOR_EXCEPTION (num_components>field_size, std::runtime_error,
+        "Error! Field '" << fname << "' was loaded with " << num_components << " components,\n"
+        "       but the mesh field only stores " << field_size << " values per entity.\n");
+
+    gid = bulkData->identifier(entities[i]) - 1;
+    lid = indexer->getLocalElement(GO(gid));
+    for (int iDim(0); iDim<num_components; ++iDim) {
+      values[iDim] = field_mv_view[iDim][lid];
     }
   }
+}
+
+void GenericSTKMeshStruct::
+addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
+                        const Teuchos::ParameterList& req_fields_info)
+{
+  if (not TimeDependentInputManager::hasTimeDependentFields(req_fields_info)) {
+    return;
+  }
+
+  if (m_td_inputs.is_null()) {
+    using coords_view_t = TimeDependentInputManager::coords_view_t;
+
+    // Same nodes and coordinates used by loadRequiredInputFields for expressions
+    TimeDependentInputManager::MeshAccess access;
+    access.get_nodes = [this,comm](coords_view_t& x, coords_view_t& y, coords_view_t& z) {
+      const auto nodes = getInputFieldsEntities(true);
+      Teuchos::Array<GO> gids(nodes.size());
+      for (size_t i=0; i<nodes.size(); ++i) {
+        gids[i] = bulkData->identifier(nodes[i]) - 1;
+      }
+      auto vs = createVectorSpace(comm,gids);
+
+      const int num_nodes = nodes.size();
+      x = coords_view_t("x",num_nodes,1);
+      y = coords_view_t("y",num_nodes,1);
+      z = coords_view_t("z",num_nodes,1);
+      auto x_h = Kokkos::create_mirror_view(x);
+      auto y_h = Kokkos::create_mirror_view(y);
+      auto z_h = Kokkos::create_mirror_view(z);
+      const auto& coordinates = *this->getCoordinatesField3d();
+      for (int i=0; i<num_nodes; ++i) {
+        const double* xyz = stk::mesh::field_data(coordinates, nodes[i]);
+        x_h(i,0) = xyz[0];
+        y_h(i,0) = xyz[1];
+        z_h(i,0) = xyz[2];
+      }
+      Kokkos::deep_copy(x,x_h);
+      Kokkos::deep_copy(y,y_h);
+      Kokkos::deep_copy(z,z_h);
+      return Teuchos::RCP<const Thyra_VectorSpace>(vs);
+    };
+    access.store_nodal_field = [this](const std::string& name, const Teuchos::RCP<const Thyra_MultiVector>& values) {
+      setInputFieldOnMesh (name, "Node Scalar/Vector", true, getInputFieldsEntities(true), values->range(), *values);
+    };
+    m_td_inputs = Teuchos::rcp(new TimeDependentInputManager(access));
+  }
+
+  m_td_inputs->addFields(req_fields_info);
+
+  Teuchos::RCP<Teuchos::FancyOStream> out = Teuchos::fancyOStream(Teuchos::rcpFromRef(std::cout));
+  out->setProcRankAndSize(comm->getRank(), comm->getSize());
+  out->setOutputToRootOnly(0);
+  *out << "[GenericSTKMeshStruct] Time-dependent input fields: " << util::join(m_td_inputs->names(),", ") << "\n";
 }
 
 void GenericSTKMeshStruct::checkFieldIsInMesh (const std::string& fname, const std::string& ftype) const
@@ -880,6 +960,7 @@ GenericSTKMeshStruct::getValidGenericSTKParameters(std::string listname) const
   validPL->set<bool>("Export 3d coordinates field",false,"If true AND the mesh dimension is not already 3, export a 3d version of the coordinate field.");
 
   validPL->sublist("Required Fields Info", false, "Info for the creation of the required fields in the STK mesh");
+  validPL->sublist("Time Dependent Inputs", false, "Options for the input fields that change in time (read by the Application)");
 
   validPL->set<bool>("Ignore Side Maps", true, "If true, we ignore possible side maps already imported from the exodus file");
 

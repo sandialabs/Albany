@@ -1,0 +1,281 @@
+//*****************************************************************//
+//    Albany 3.0:  Copyright 2016 Sandia Corporation               //
+//    This Software is released under the BSD license detailed     //
+//    in the file "license.txt" in the top-level Albany directory  //
+//*****************************************************************//
+
+// Unit tests for the time-dependent input fields of the Extruded discretization, with an
+// STK2D basal mesh (and an Omega_h Box2D basal mesh, if Omega_h is enabled):
+//  - the inputs whose 'Field Expression' uses t are found, and 'Time Dependent' overrides that
+//  - updateTimeDependentInputs(t) updates the basal nodal fields, the basal elem states and
+//    the 3d states extruded from them, for those fields only
+//  - an expression that doesn't depend on space (e.g. '2*t') gives one value everywhere
+//  - thickness and surface height (which define the 3d mesh) cannot depend on time
+
+#include "Albany_config.h"
+#include "Albany_UnitTestSession.hpp"
+#include "Albany_Utils.hpp"
+#include "Albany_CommUtils.hpp"
+#include "Albany_DiscretizationFactory.hpp"
+#include "Albany_StateInfoStruct.hpp"
+#include "Albany_ThyraUtils.hpp"
+
+#include <Teuchos_UnitTestHelpers.hpp>
+#include <Teuchos_LocalTestingHelpers.hpp>
+
+#include <algorithm>
+#include <functional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr int num_layers = 2;
+constexpr int neq = 1;
+constexpr int vec_dim = 2;
+constexpr double tol = 1e-12;
+
+// Expected values of the inputs at (x,y,t)
+double beta_ex (const double x, const double y, const double t) { return x + 2*y + t; }
+double gamma_ex (const double t) { return 2*t; }
+double vec_ex (const double x, const double y, const double t, const int j) { return j==0 ? x*t : y-t; }
+double stat_ex (const double x, const double y) { return x + y; }
+double flagged_ex (const double x) { return x; }  // expression 'x+t', evaluated only at t=0
+
+std::vector<std::string> basal_methods () {
+  std::vector<std::string> methods = {"STK2D"};
+#ifdef ALBANY_OMEGAH
+  methods.push_back("Omegah");
+#endif
+  return methods;
+}
+
+using params_modifier_t = std::function<void(Teuchos::ParameterList& basal_req)>;
+
+Teuchos::RCP<Albany::AbstractDiscretization>
+create_disc (const Teuchos::RCP<const Teuchos_Comm>& comm,
+             const std::string& basal_method,
+             const params_modifier_t& modify = {})
+{
+  using namespace Albany;
+  using TAS = Teuchos::Array<std::string>;
+
+  auto top_level_params = Teuchos::rcp(new Teuchos::ParameterList(""));
+  auto disc_params = Teuchos::sublist(top_level_params,"Discretization");
+  disc_params->set<std::string>("Method", "Extruded");
+  disc_params->set<int>("NumLayers", num_layers);
+  disc_params->set<int>("Number Of Time Derivatives", 0);
+  disc_params->set<bool>("Columnwise Ordering", true);
+  disc_params->set<TAS>("Extrude Basal Fields",{"beta","stat"});
+  disc_params->sublist("Side Set Discretizations").set("Side Sets",TAS{"basalside"});
+
+  auto& basal_params = disc_params->sublist("Side Set Discretizations").sublist("basalside");
+  basal_params.set<std::string>("Method", basal_method);
+  basal_params.set<int>("Number Of Time Derivatives", 0);
+  if (basal_method=="STK2D") {
+    basal_params.set<int>("1D Elements", 2);
+    basal_params.set<int>("2D Elements", 2);
+    basal_params.set<std::string>("Cell Topology", "Triangle");
+  } else {
+    basal_params.set<std::string>("Mesh Creation Method", "Box2D");
+    basal_params.set("Number of Elements", Teuchos::Array<int>(2,2));
+  }
+
+  auto& basal_req = basal_params.sublist("Required Fields Info");
+  basal_req.set<int>("Number Of Fields",7);
+  auto add_field = [&](const int i, const std::string& name, const std::string& type) -> Teuchos::ParameterList& {
+    auto& f = basal_req.sublist("Field " + std::to_string(i));
+    f.set<std::string>("Field Name",name);
+    f.set<std::string>("Field Type",type);
+    f.set<std::string>("Field Origin","File");
+    return f;
+  };
+  add_field(0,"thickness","Node Scalar").set<double>("Field Value",1.0);
+  add_field(1,"surface_height","Node Scalar").set<double>("Field Value",1.0);
+  add_field(2,"beta","Node Scalar").set<TAS>("Field Expression",{"a=2","x+a*y+t"});
+  add_field(3,"gamma","Node Scalar").set<TAS>("Field Expression",{"2*t"});
+  add_field(4,"stat","Node Scalar").set<TAS>("Field Expression",{"x+y"});
+  auto& fl = add_field(5,"flagged","Node Scalar");
+  fl.set<TAS>("Field Expression",{"x+t"});
+  fl.set<bool>("Time Dependent",false);
+  auto& v = add_field(6,"vec","Node Vector");
+  v.set<int>("Vector Dim",vec_dim);
+  v.set<TAS>("Field Expression",{"x*t","y-t"});
+
+  if (modify) {
+    modify(basal_req);
+  }
+
+  // Basal states (dim[0] is a placeholder for the workset size)
+  const auto NDTEN = StateStruct::NodalDataToElemNode;
+  std::map<std::string, Teuchos::RCP<StateInfoStruct> > ss_sis;
+  auto& bsis = ss_sis["basalside"] = Teuchos::rcp(new StateInfoStruct());
+  for (const std::string name : {"thickness","surface_height","beta","gamma","stat","flagged"}) {
+    bsis->push_back(Teuchos::rcp(new StateStruct(name,NDTEN,{1,3})));
+  }
+  bsis->push_back(Teuchos::rcp(new StateStruct("vec",NDTEN,{1,3,vec_dim})));
+
+  // Volume states, extruded from the basal ones
+  auto sis = Teuchos::rcp(new StateInfoStruct());
+  sis->push_back(Teuchos::rcp(new StateStruct("beta",NDTEN,{1,6})));
+  sis->push_back(Teuchos::rcp(new StateStruct("stat",NDTEN,{1,6})));
+
+  DiscretizationFactory factory(top_level_params,comm,false);
+  factory.createMeshSpecs();
+  return factory.createDiscretization(neq,{},sis,ss_sis);
+}
+
+} // anonymous namespace
+
+TEUCHOS_UNIT_TEST (TimeDependentInputs, Detection)
+{
+  using namespace Albany;
+
+  auto comm = getDefaultComm();
+  for (const auto& method : basal_methods()) {
+    out << " -> basal mesh: " << method << "\n";
+    auto disc  = create_disc(comm,method);
+    auto bdisc = disc->getSideSetDiscretizations().at("basalside");
+
+    TEST_ASSERT (disc->hasTimeDependentInputs());
+    TEST_ASSERT (bdisc->hasTimeDependentInputs());
+
+    // The 3d mesh has no inputs of its own; the basal mesh has those using t (not 'flagged')
+    TEST_ASSERT (disc->getMeshStruct()->getTimeDependentInputs().is_null());
+    auto td_inputs = bdisc->getMeshStruct()->getTimeDependentInputs();
+    TEST_ASSERT (Teuchos::nonnull(td_inputs));
+    auto names = td_inputs->names();
+    std::sort(names.begin(),names.end());
+    const std::vector<std::string> expected = {"beta","gamma","vec"};
+    TEST_COMPARE_ARRAYS (names,expected);
+  }
+}
+
+TEUCHOS_UNIT_TEST (TimeDependentInputs, Update)
+{
+  using namespace Albany;
+
+  auto comm = getDefaultComm();
+  for (const auto& method : basal_methods()) {
+    out << " -> basal mesh: " << method << "\n";
+    auto disc  = create_disc(comm,method);
+    auto bdisc = disc->getSideSetDiscretizations().at("basalside");
+    auto mfa   = disc->getMeshStruct()->get_field_accessor();
+    auto bmfa  = bdisc->getMeshStruct()->get_field_accessor();
+    const auto& coords  = disc->getCoords();
+    const auto& bcoords = bdisc->getCoords();
+    const int num_ws = disc->getNumWorksets();
+
+    // Check all the states at time t (the time-dependent ones were last evaluated at t)
+    auto check = [&](const double t, const std::string& msg) {
+      out << "    checking states " << msg << "\n";
+      for (int ws=0; ws<num_ws; ++ws) {
+        const auto& bstates = bmfa->getElemStates()[ws];
+        auto b_h = bstates.at("beta").host();
+        auto g_h = bstates.at("gamma").host();
+        auto s_h = bstates.at("stat").host();
+        auto f_h = bstates.at("flagged").host();
+        auto v_h = bstates.at("vec").host();
+        const int nbelem = b_h.extent_int(0);
+        for (int ie=0; ie<nbelem; ++ie) {
+          for (int in=0; in<b_h.extent_int(1); ++in) {
+            const double* xy = bcoords[ws][ie][in];
+            // NOTE: shift values away from 0, since the comparison is relative
+            TEST_FLOATING_EQUALITY (b_h(ie,in)+10,beta_ex(xy[0],xy[1],t)+10,tol);
+            TEST_FLOATING_EQUALITY (g_h(ie,in)+10,gamma_ex(t)+10,tol);
+            TEST_FLOATING_EQUALITY (s_h(ie,in)+10,stat_ex(xy[0],xy[1])+10,tol);
+            TEST_FLOATING_EQUALITY (f_h(ie,in)+10,flagged_ex(xy[0])+10,tol);
+            for (int j=0; j<vec_dim; ++j) {
+              TEST_FLOATING_EQUALITY (v_h(ie,in,j)+10,vec_ex(xy[0],xy[1],t,j)+10,tol);
+            }
+          }
+        }
+
+        // 3d states, extruded from the basal ones
+        const auto& states = mfa->getElemStates()[ws];
+        auto b3_h = states.at("beta").host();
+        auto s3_h = states.at("stat").host();
+        const int nelem3d = b3_h.extent_int(0);
+        for (int ie=0; ie<nelem3d; ++ie) {
+          for (int in=0; in<b3_h.extent_int(1); ++in) {
+            const double* xyz = coords[ws][ie][in];
+            TEST_FLOATING_EQUALITY (b3_h(ie,in)+10,beta_ex(xyz[0],xyz[1],t)+10,tol);
+            TEST_FLOATING_EQUALITY (s3_h(ie,in)+10,stat_ex(xyz[0],xyz[1])+10,tol);
+          }
+        }
+      }
+
+      // The basal nodal field holds the new values too
+      const auto node_dof_mgr = bdisc->getNodeDOFManager();
+      const auto elem_lids = node_dof_mgr->elem_dof_lids().host();
+      const auto& node_coords = bdisc->getCoordinates();
+      const int basal_dim = bdisc->getNumDim();
+      auto beta_vec = Thyra::createMember(node_dof_mgr->ov_vs());
+      bmfa->fillVector(*beta_vec,"beta",node_dof_mgr,true);
+      const auto beta_data = getLocalData(beta_vec.getConst());
+      for (int ie=0; ie<elem_lids.extent_int(0); ++ie) {
+        for (int in=0; in<elem_lids.extent_int(1); ++in) {
+          const int lid = elem_lids(ie,in);
+          const double x = node_coords[basal_dim*lid];
+          const double y = node_coords[basal_dim*lid+1];
+          TEST_FLOATING_EQUALITY (beta_data[lid]+10,beta_ex(x,y,t)+10,tol);
+        }
+      }
+    };
+
+    // At mesh creation, the expressions are evaluated at t=0
+    check(0.0,"at creation");
+
+    const std::set<std::string> expected_changed = {"beta","gamma","vec"};
+    for (double t : {1.5, -0.25, 1.5}) {
+      const auto changed = disc->updateTimeDependentInputs(t);
+      TEST_ASSERT (changed==expected_changed);
+      check(t,"at t=" + std::to_string(t));
+    }
+
+    // The basal disc alone updates the basal states, but not the 3d ones
+    bdisc->updateTimeDependentInputs(3.0);
+    for (int ws=0; ws<num_ws; ++ws) {
+      auto g_h = bmfa->getElemStates()[ws].at("gamma").host();
+      auto b3_h = mfa->getElemStates()[ws].at("beta").host();
+      for (int ie=0; ie<g_h.extent_int(0); ++ie) {
+        TEST_FLOATING_EQUALITY (g_h(ie,0),gamma_ex(3.0),tol);
+      }
+      for (int ie=0; ie<b3_h.extent_int(0); ++ie) {
+        const double* xyz = coords[ws][ie][0];
+        TEST_FLOATING_EQUALITY (b3_h(ie,0)+10,beta_ex(xyz[0],xyz[1],1.5)+10,tol);
+      }
+    }
+  }
+}
+
+TEUCHOS_UNIT_TEST (TimeDependentInputs, InvalidInputs)
+{
+  using namespace Albany;
+  using TAS = Teuchos::Array<std::string>;
+
+  auto comm = getDefaultComm();
+  for (const auto& method : basal_methods()) {
+    out << " -> basal mesh: " << method << "\n";
+
+    // Thickness and surface height define the 3d geometry
+    for (const std::string geo : {"thickness","surface_height"}) {
+      const int ifield = geo=="thickness" ? 0 : 1;
+      auto modify = [&](Teuchos::ParameterList& req) {
+        auto& f = req.sublist("Field " + std::to_string(ifield));
+        f.remove("Field Value");
+        f.set<TAS>("Field Expression",{"1+0.1*t"});
+      };
+      TEST_THROW (create_disc(comm,method,modify),std::runtime_error);
+    }
+
+    // 'Time Dependent: true' needs an expression
+    auto modify = [](Teuchos::ParameterList& req) {
+      req.sublist("Field 4").remove("Field Expression");
+      req.sublist("Field 4").set<double>("Field Value",1.0);
+      req.sublist("Field 4").set<bool>("Time Dependent",true);
+    };
+    TEST_THROW (create_disc(comm,method,modify),std::logic_error);
+  }
+}
