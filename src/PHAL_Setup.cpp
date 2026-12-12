@@ -52,10 +52,12 @@ bool Setup::memoizer_for_params_active() const {
   return _enableMemoizationForParams;
 }
 
-void Setup::reboot_memoizer() {
+void Setup::reboot_memoizer(const bool verbose) {
   if (_enableMemoization) {
-    auto out = Teuchos::VerboseObjectBase::getDefaultOStream();
-    *out << "Rebooting memoizer." << std::endl;
+    if (verbose) {
+      auto out = Teuchos::VerboseObjectBase::getDefaultOStream();
+      *out << "Rebooting memoizer." << std::endl;
+    }
     _rebootEvals = Teuchos::rcp(new StringSet(*_setupEvals));
   }
 }

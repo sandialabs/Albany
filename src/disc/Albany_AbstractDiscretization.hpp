@@ -19,6 +19,7 @@
 #include "Albany_GlobalLocalIndexer.hpp"
 #include "Albany_DualView.hpp"
 
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -315,6 +316,15 @@ public:
   // Update mesh internals, such as coordinates, DOF numbers, etc.
   // To be run either after creation or after modification/adaptation.
   virtual void updateMesh () {};
+
+  // --- Time-dependent input fields --- //
+
+  // Whether any input field (on this mesh or its side meshes) changes in time
+  virtual bool hasTimeDependentInputs () const { return false; }
+
+  // Bring the time-dependent input fields to time t, and return the names of the
+  // states whose values changed (empty if none did, e.g. if t hasn't changed)
+  virtual std::set<std::string> updateTimeDependentInputs (const double /* t */) { return {}; }
 
   // --- Methods to write solution in the output file --- //
 
