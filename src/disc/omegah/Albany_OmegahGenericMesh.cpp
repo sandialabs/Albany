@@ -997,6 +997,8 @@ addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
     access.store_nodal_field = [this](const std::string& name, const Teuchos::RCP<const Thyra_MultiVector>& values) {
       setInputFieldOnMesh (name, 0, values);
     };
+    access.comm = comm;
+    access.supports_time_series = false;
     m_td_inputs = Teuchos::rcp(new TimeDependentInputManager(access));
   }
 
