@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 namespace Albany {
@@ -300,6 +301,37 @@ createSeriesField (const std::string& name, const Teuchos::ParameterList& fparam
   }
   return f;
 #endif
+}
+
+void TimeDependentInputManager::
+checkExactTimes (const std::vector<double>& times, const std::string& source) const
+{
+  auto join = [](const std::vector<double>& v) {
+    std::ostringstream ss;
+    ss.precision(10);
+    for (std::size_t i=0; i<v.size(); ++i) {
+      ss << (i>0 ? ", " : "") << v[i];
+    }
+    return ss.str();
+  };
+
+  for (const auto& f : m_series) {
+    const auto& axis = f.series->timeAxis();
+    if (axis.options().interpolation!=TimeAxis::Interpolation::Exact) {
+      continue;
+    }
+    std::vector<double> missing;
+    for (const double t : times) {
+      if (axis.exactIndex(t)<0) {
+        missing.push_back(t);
+      }
+    }
+    TEUCHOS_TEST_FOR_EXCEPTION (not missing.empty(), std::runtime_error,
+        "Error! Time series field '" << f.name << "' has 'Interpolation: Exact', but some times\n"
+        "  where it is needed are not stored times of its file.\n"
+        "  - times needed (" << source << "): " << join(missing) << "\n"
+        "  - stored times (model time): " << join(axis.times()) << "\n");
+  }
 }
 
 bool TimeDependentInputManager::

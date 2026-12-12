@@ -322,6 +322,9 @@ public:
   // Whether any input field (on this mesh or its side meshes) changes in time
   virtual bool hasTimeDependentInputs () const;
 
+  // The managers of the time-dependent inputs of this mesh and of its side meshes (each once)
+  std::vector<Teuchos::RCP<TimeDependentInputManager>> getTimeDependentInputManagers () const;
+
   // Bring the time-dependent input fields (on this mesh and its side meshes) to time t,
   // and update the per-element state arrays. Return the names of the states whose values
   // changed. The fields are recomputed even if t hasn't changed (Application skips repeated

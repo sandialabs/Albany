@@ -90,6 +90,11 @@ protected:
   //! adjoint jumps of a DAE (Tempus->Sensitivities->"Algebraic Equations Mask")
   void setupTempusAdjointDAE (const Teuchos::RCP<Application>& app);
 
+  // Check that the response times of a transient analysis are stored times of the time series
+  // inputs with 'Interpolation: Exact' (e.g., observations for a transient calibration)
+  void checkExactTimeSeries (const Teuchos::RCP<Application>& app,
+                             const Teuchos::ParameterList& piroParams) const;
+
   //! Before each forward time integration of the Tempus solver, solve for the algebraic dofs
   //! of the initial state of a DAE, with the current parameters (Problem->"Consistent Initial
   //! State"; on by default with the adjoint sensitivities of Tempus, which need a consistent

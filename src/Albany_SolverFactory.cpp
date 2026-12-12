@@ -53,6 +53,9 @@
 #include "Teuchos_YamlParameterListHelpers.hpp"
 
 #include <algorithm>
+#include <sstream>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -442,6 +445,9 @@ createSolver (const Teuchos::RCP<ModelEvaluator>&     model_tmp,
   {
     setupTempusAdjointDAE(model_tmp->getAlbanyApp());
   }
+  if (solutionMethod=="Transient") {
+    checkExactTimeSeries(model_tmp->getAlbanyApp(),*piroParams);
+  }
 
   Teuchos::RCP<Thyra_ModelEvaluator> modelWithSolve;
   Teuchos::RCP<Thyra_ModelEvaluator> adjointModelWithSolve = Teuchos::null;
@@ -610,6 +616,52 @@ SolverFactory::getValidConsistentInitialStateParameters() const
       "Nonlinear solver of the algebraic solve. Default: the NOX list of the solver of the Tempus "
       "stepper, or Piro->NOX if the stepper has none.");
   return validPL;
+}
+
+void SolverFactory::
+checkExactTimeSeries (const Teuchos::RCP<Application>& app,
+                      const Teuchos::ParameterList& piroParams) const
+{
+  // The times of the responses of the transient ROL analysis: the 'Response Time List' of a
+  // 'Sum Over Times' response, or the final time of a 'Final Time' response
+  if (not piroParams.isSublist("Analysis") or not piroParams.sublist("Analysis").isSublist("ROL")) {
+    return;
+  }
+  const auto& rol = piroParams.sublist("Analysis").sublist("ROL");
+  if (not rol.isType<std::string>("Response Type")) {
+    return;
+  }
+  const auto type = rol.get<std::string>("Response Type");
+
+  std::vector<double> times;
+  std::string source;
+  if (type=="Sum Over Times" and rol.isType<std::string>("Response Time List")) {
+    std::istringstream ss(rol.get<std::string>("Response Time List"));
+    for (std::string token; std::getline(ss,token,',');) {
+      if (token.find_first_not_of(" \t")!=std::string::npos) {
+        times.push_back(std::stod(token));
+      }
+    }
+    source = "Piro->Analysis->ROL->Response Time List";
+  } else if (type=="Final Time" and piroParams.isSublist("Tempus")) {
+    const auto& tempus = piroParams.sublist("Tempus");
+    const auto integrator = tempus.isType<std::string>("Integrator Name")
+                          ? tempus.get<std::string>("Integrator Name") : std::string("Tempus Integrator");
+    if (tempus.isSublist(integrator) and tempus.sublist(integrator).isSublist("Time Step Control")) {
+      const auto& tsc = tempus.sublist(integrator).sublist("Time Step Control");
+      if (tsc.isType<double>("Final Time")) {
+        times.push_back(tsc.get<double>("Final Time"));
+        source = "the Final Time of the Tempus integrator";
+      }
+    }
+  }
+  if (times.empty()) {
+    return;
+  }
+
+  for (const auto& m : app->getDiscretization()->getTimeDependentInputManagers()) {
+    m->checkExactTimes(times,source);
+  }
 }
 
 void SolverFactory::
