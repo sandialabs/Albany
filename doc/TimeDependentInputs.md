@@ -120,10 +120,12 @@ Examples (in `tests/landIce/FO_Test`):
 - `input_mismip_transient_2d_series_clamp.yaml`: times past the end of the record.
 - `input_mismip_transient_opt_mu_tempus_sum_over_times_series.yaml`: observations for a
   transient calibration, with `Exact`.
+- `input_mismip_transient_dirichlet_series.yaml`: Dirichlet data, on the 3d nodes of an
+  extruded mesh (`SDBC on NS ... prescribe Field: dirichlet_velocity_x`).
 
-The files are written by `make_mismip_forcing_series.cpp` and
-`make_mismip_observation_series.cpp` (test fixtures), with the functions in
-`src/disc/Albany_ExodusNodalIO.hpp`.
+The files are written by `make_mismip_forcing_series.cpp`,
+`make_mismip_observation_series.cpp` and `make_mismip_dirichlet_series.cpp` (test fixtures),
+with the functions in `src/disc/Albany_ExodusNodalIO.hpp`.
 
 ## Limitations
 
@@ -137,7 +139,7 @@ The files are written by `make_mismip_forcing_series.cpp` and
   `Method: Extruded`, which re-extrudes them when they change). These are errors.
 - A time-dependent field cannot be a distributed parameter controlled by the solver. A
   distributed parameter that is not a solver parameter (e.g., the data of a misfit
-  response) is updated with the field.
+  response, or Dirichlet data given with `prescribe Field`) is updated with the field.
 
 ## Notes for developers
 
