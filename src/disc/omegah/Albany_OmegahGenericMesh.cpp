@@ -6,6 +6,7 @@
 #include "Albany_CombineAndScatterManager.hpp"
 #include "Albany_ThyraUtils.hpp"
 #include "Albany_Gather.hpp"
+#include "Albany_StringUtils.hpp"
 
 #include <Omega_h_for.hpp>        // for Omega_h::parallel_for
 #include <Omega_h_build.hpp>      // for Omega_h::build_box
@@ -931,15 +932,73 @@ loadRequiredInputFields (const Teuchos::RCP<const Teuchos_Comm>& comm,
           "Error! No means were specified for loading field '" + fname + "'.\n");
     }
 
-    m_field_accessor->setFieldOnMesh (fname,nodal ? 0 : m_mesh->dim(), field_mv.getConst());
-
-    // Sync owned entity data to ghost copies so that subsequent operations
-    // (e.g., transferNodeStatesToElemStates) can safely read ghost node values.
-    // This is necessary because setFieldOnMesh only writes owned entity data
-    // (positions 0..N_owned-1 in Omega_h's owned-first ordering).
-    m_mesh->sync_tag(nodal ? 0 : m_mesh->dim(), fname);
+    setInputFieldOnMesh (fname, nodal ? 0 : m_mesh->dim(), field_mv.getConst());
   }
+
+  // Some of these fields may change in time
+  addTimeDependentInputs(comm,req_fields_info);
+
   *out << "[OmegahGenericMesh] Processing field requirements...done!\n";
+}
+
+void OmegahGenericMesh::
+setInputFieldOnMesh (const std::string& fname,
+                     const int ent_dim,
+                     const Teuchos::RCP<const Thyra_MultiVector>& field_mv)
+{
+  m_field_accessor->setFieldOnMesh (fname, ent_dim, field_mv);
+
+  // Sync owned entity data to ghost copies so that subsequent operations
+  // (e.g., transferNodeStatesToElemStates) can safely read ghost node values.
+  // This is necessary because setFieldOnMesh only writes owned entity data.
+  // NOTE: go through the accessor, so that the tag keeps sharing the accessor's array,
+  //       and a later setFieldOnMesh (e.g., for time-dependent inputs) reaches the mesh.
+  m_field_accessor->syncTag(fname);
+}
+
+void OmegahGenericMesh::
+addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
+                        const Teuchos::ParameterList& req_fields_info)
+{
+  if (not TimeDependentInputManager::hasTimeDependentFields(req_fields_info)) {
+    return;
+  }
+
+  if (m_td_inputs.is_null()) {
+    using coords_view_t = TimeDependentInputManager::coords_view_t;
+
+    // Same nodes and coordinates used by loadRequiredInputFields for expressions: the owned
+    // vertices. They are queried at each update, since the mesh may have been adapted.
+    TimeDependentInputManager::MeshAccess access;
+    access.get_nodes = [this,comm](coords_view_t& x, coords_view_t& y, coords_view_t& z) {
+      auto node_gids_h = OmegahGhost::getOwnedEntityGids(*m_mesh, 0);
+      // NOTE: the reinterpret_cast is safe, since both Albany and Omegah use 64bit int for Global ids
+      Teuchos::ArrayView<const GO> node_gids_av(reinterpret_cast<const GO*>(node_gids_h.data()),node_gids_h.size());
+      auto vs = createVectorSpace(comm,node_gids_av);
+
+      const int num_ents = getLocalSubdim(vs);
+      const int mdim = m_mesh->dim();
+      x = coords_view_t("x",num_ents,1);
+      y = mdim>1 ? coords_view_t("y",num_ents,1) : coords_view_t();
+      z = mdim>2 ? coords_view_t("z",num_ents,1) : coords_view_t();
+      auto owned_coords = OmegahGhost::getOwnedVtxCoords(*m_mesh);
+      TEUCHOS_TEST_FOR_EXCEPTION (owned_coords.size()!=mdim*num_ents, std::logic_error,
+          "Error! Unexpected number of owned vertex coordinates.\n");
+      copyCoordsToViews(owned_coords.view(), mdim, num_ents, x, y, z);
+      return Teuchos::RCP<const Thyra_VectorSpace>(vs);
+    };
+    access.store_nodal_field = [this](const std::string& name, const Teuchos::RCP<const Thyra_MultiVector>& values) {
+      setInputFieldOnMesh (name, 0, values);
+    };
+    m_td_inputs = Teuchos::rcp(new TimeDependentInputManager(access));
+  }
+
+  m_td_inputs->addFields(req_fields_info);
+
+  auto out = Teuchos::fancyOStream(Teuchos::rcpFromRef(std::cout));
+  out->setProcRankAndSize(comm->getRank(), comm->getSize());
+  out->setOutputToRootOnly(0);
+  *out << "[OmegahGenericMesh] Time-dependent input fields: " << util::join(m_td_inputs->names(),", ") << "\n";
 }
 
 } // namespace Albany

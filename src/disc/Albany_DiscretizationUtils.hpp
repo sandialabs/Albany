@@ -223,7 +223,8 @@ computeField (const std::string& field_name,
               const Kokkos::View<double**,typename DeviceView1d<double>::memory_space>& z,
               const Teuchos::RCP<const Thyra_VectorSpace>& entities_vs,
               bool nodal, bool scalar, bool layered,
-              const Teuchos::RCP<Teuchos::FancyOStream>& out);
+              const Teuchos::RCP<Teuchos::FancyOStream>& out,
+              const double t = 0.0);
 
 // The 'Mesh Adaptivity' sublist of the discretization parameters. For extruded
 // meshes, adaptation is driven by the basal side discretization, so the sublist

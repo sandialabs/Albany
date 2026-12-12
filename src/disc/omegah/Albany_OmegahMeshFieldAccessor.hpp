@@ -110,6 +110,12 @@ public:
   // To be called after adaptation, where the stored tags are no longer valid and need to be reset
   void reset_mesh_tags ();
 
+  // Copy the owned values of a tag to its ghost copies (Omega_h's sync_tag), keeping the tag's
+  // memory shared with the array this accessor writes to (and that the node states view).
+  // Calling m_mesh->sync_tag directly would give the tag a new array, so later writes through
+  // setFieldOnMesh would not reach the mesh.
+  void syncTag (const std::string& name);
+
   // Names of the fields stored on mesh vertices. Omega_h drops any tag that is not
   // registered in AdaptOpts::xfer_opts, so these must be registered for interpolation
   // before adapting, or they would come back zero-filled on the new mesh.

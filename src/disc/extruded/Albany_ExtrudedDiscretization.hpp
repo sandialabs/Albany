@@ -70,6 +70,10 @@ public:
   //! after the basal values changed in time. The basal elem states must be up to date.
   void updateExtrudedStates (const std::set<std::string>& basal_names);
 
+  //! The 3d mesh has no input fields of its own: update the basal ones, then extrude
+  //! (or interpolate) those that changed into the 3d states.
+  std::set<std::string> updateTimeDependentInputs (const double t) override;
+
   //! Function that transforms an STK mesh of a unit cube (for LandIce problems)
   void transformMesh();
 

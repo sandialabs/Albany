@@ -600,6 +600,17 @@ removeVertexTag (const std::string& name)
   }
 }
 
+void OmegahMeshFieldAccessor::syncTag (const std::string& name)
+{
+  auto& handle = m_tags.at(name);
+  m_mesh->sync_tag(handle.ent_dim,name);
+
+  // sync_tag stored the result in a new array: copy it back into ours, and share ours again
+  auto tag = m_mesh->get_tag<ST>(handle.ent_dim,name);
+  Kokkos::deep_copy(handle.array.view(),tag->array().view());
+  m_mesh->set_tag(handle.ent_dim,name,Omega_h::read(handle.array));
+}
+
 void OmegahMeshFieldAccessor::reset_mesh_tags ()
 {
   for (auto& [name, tag_handle] : m_tags) {

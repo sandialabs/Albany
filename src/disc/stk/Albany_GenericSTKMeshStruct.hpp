@@ -70,6 +70,22 @@ public:
 
   void checkFieldIsInMesh (const std::string& fname, const std::string& ftype) const;
 
+  //! The entities where input fields are stored: owned and shared nodes, or owned elems
+  std::vector<stk::mesh::Entity> getInputFieldsEntities (const bool nodal) const;
+
+  //! Copy the values of an input field into the mesh field. The entities must be
+  //! in field_vs (see getInputFieldsEntities), the layout of field_mv.
+  void setInputFieldOnMesh (const std::string& fname,
+                            const std::string& ftype,
+                            const bool nodal,
+                            const std::vector<stk::mesh::Entity>& entities,
+                            const Teuchos::RCP<const Thyra_VectorSpace>& field_vs,
+                            const Thyra_MultiVector& field_mv);
+
+  //! Add the time-dependent inputs of req_fields_info (if any) to the manager of this mesh
+  void addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
+                               const Teuchos::ParameterList& req_fields_info);
+
   void setDefaultCoordinates3d ();
 
   Teuchos::RCP<Teuchos::ParameterList> getValidGenericSTKParameters(

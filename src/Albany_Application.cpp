@@ -34,6 +34,7 @@
 #include "Teko_InverseLibrary.hpp"
 #endif
 
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -196,6 +197,17 @@ Application::initialSetUp(const RCP<Teuchos::ParameterList>& params)
   discParams->set<std::string>("Sensitivity Method", sens_method);
   discParams->set<int>("Sensitivity Parameter Index", sens_param_index); 
   discParams->set<int>("Response Function Index", resp_fn_index); 
+
+  // Options for the input fields that change in time
+  if (discParams->isSublist("Time Dependent Inputs")) {
+    auto& td_params = discParams->sublist("Time Dependent Inputs");
+    Teuchos::ParameterList valid_td_params("Valid Time Dependent Inputs");
+    valid_td_params.set<double>("Steady Evaluation Time", 0.0,
+        "Time at which time-dependent inputs are evaluated when the solver has no time "
+        "(steady and continuation solves), unless there is a 'Time' parameter");
+    td_params.validateParametersAndSetDefaults(valid_td_params,0);
+    steady_inputs_time_ = td_params.get<double>("Steady Evaluation Time");
+  }
 
   TEUCHOS_TEST_FOR_EXCEPTION(
       num_time_deriv > 2,
@@ -1274,6 +1286,10 @@ Application::postRegSetup<PHAL::AlbanyTraits::HessianVec>()
 void
 Application::refreshFieldManagers()
 {
+  // The time-dependent inputs must be recomputed on the new mesh at the next evaluation,
+  // even if the time did not change
+  time_dependent_inputs_time_.reset();
+
   // Only redo the setup of the evaluation types that were already set up; the others
   // are set up on first use, as at startup. Setting up all of them would allocate
   // the fields of every evaluation type, which can exhaust the memory of a GPU.
@@ -3113,6 +3129,32 @@ Application::evaluateResidual_HessVecProd_pp(
   }
 }
 
+namespace {
+
+// Names of the distributed parameters controlled by the solver ('Problem -> Parameters')
+std::set<std::string>
+solverDistributedParameters (const Teuchos::ParameterList& problem_params)
+{
+  std::set<std::string> names;
+  if (not problem_params.isSublist("Parameters")) {
+    return names;
+  }
+  const auto& pp = problem_params.sublist("Parameters");
+  const int num_params = pp.isParameter("Number Of Parameters") ? pp.get<int>("Number Of Parameters") : 0;
+  for (int i=0; i<num_params; ++i) {
+    const auto p_name = util::strint("Parameter",i);
+    if (not pp.isSublist(p_name)) continue;
+    const auto& p = pp.sublist(p_name);
+    if (p.isType<std::string>("Type") and p.get<std::string>("Type")=="Distributed" and
+        p.isType<std::string>("Name")) {
+      names.insert(p.get<std::string>("Name"));
+    }
+  }
+  return names;
+}
+
+} // anonymous namespace
+
 void
 Application::updateTimeDependentInputs(double const current_time)
 {
@@ -3120,9 +3162,14 @@ Application::updateTimeDependentInputs(double const current_time)
     return;
   }
 
+  // Without a time from the solver (steady and continuation solves), use the 'Time'
+  // parameter if there is one, and 'Steady Evaluation Time' otherwise
+  double const this_time =
+      (solMethod != Transient && not paramLib->isParameter("Time")) ?
+          steady_inputs_time_ : fixTime(current_time);
+
   // Exact comparison on purpose: the same time gives the same input values.
   // The first call always updates.
-  double const this_time = fixTime(current_time);
   if (time_dependent_inputs_time_.has_value() && *time_dependent_inputs_time_ == this_time) {
     return;
   }
@@ -3131,6 +3178,20 @@ Application::updateTimeDependentInputs(double const current_time)
   time_dependent_inputs_time_ = this_time;
 
   if (not changed.empty()) {
+    // Inputs also stored as distributed parameters (e.g., the target of a misfit response, or
+    // the data of a Dirichlet field): the parameter vectors were filled from the mesh at setup.
+    // Those controlled by the solver must not be overwritten.
+    if (Teuchos::nonnull(distParamLib)) {
+      const auto solver_params = solverDistributedParameters(*problemParams);
+      for (const auto& name : changed) {
+        if (not distParamLib->has(name)) continue;
+        TEUCHOS_TEST_FOR_EXCEPTION (solver_params.count(name)==1, std::logic_error,
+            "Error! The input field '" << name << "' depends on time, but it is also a distributed\n"
+            "  parameter controlled by the solver (see 'Problem -> Parameters').\n");
+        disc->getField(*distParamLib->get(name)->vector(), name);
+      }
+    }
+
     // Evaluated fields that depend on these inputs may have been saved by the memoizer.
     // This happens at most once per new time, so don't print a message every time.
     phxSetup->reboot_memoizer(/* verbose = */ false);

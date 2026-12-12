@@ -446,6 +446,17 @@ void ExtrudedDiscretization::computeCoordinates ()
   std::string thickness_name = m_disc_params->get<std::string>("Thickness Field Name","thickness");
   std::string surface_height_name = m_disc_params->get<std::string>("Surface Height Field Name","surface_height");
 
+  // The 3d coordinates are computed from these two fields only when the mesh is (re)built,
+  // so they cannot change in time
+  const auto basal_td_inputs = basal_mesh->getTimeDependentInputs();
+  if (Teuchos::nonnull(basal_td_inputs)) {
+    for (const auto& name : {thickness_name, surface_height_name}) {
+      TEUCHOS_TEST_FOR_EXCEPTION (basal_td_inputs->hasField(name), std::runtime_error,
+          "[ExtrudedDiscretization] Error! The basal field '" << name << "' defines the 3d geometry,\n"
+          "  so it cannot depend on time. Remove 't' from its 'Field Expression'.\n");
+    }
+  }
+
   auto surf_height = Thyra::createMember(basal_node_dof_mgr->ov_vs());
   auto thickness   = Thyra::createMember(basal_node_dof_mgr->ov_vs());
   basal_mesh->get_field_accessor()->fillVector(*surf_height,surface_height_name,basal_node_dof_mgr, true);
@@ -862,6 +873,28 @@ updateExtrudedStates (const std::set<std::string>& basal_names)
   if (extrude_names.size()>0 or interpolate_names.size()>0) {
     extrudeBasalStates(extrude_names,interpolate_names,false);
   }
+}
+
+std::set<std::string> ExtrudedDiscretization::
+updateTimeDependentInputs (const double t)
+{
+  // The basal disc updates the basal states (it is also the disc of 'basalside' and 'upperside')
+  auto changed = m_basal_disc->updateTimeDependentInputs(t);
+  if (not changed.empty()) {
+    updateExtrudedStates(changed);
+  }
+
+  // Other side discs, if any, update their own states
+  std::set<const AbstractDiscretization*> done = {this, m_basal_disc.get()};
+  for (const auto& it : sideSetDiscretizations) {
+    const auto& ss_disc = it.second;
+    if (not done.insert(ss_disc.get()).second) {
+      continue;
+    }
+    const auto ss_changed = ss_disc->updateTimeDependentInputs(t);
+    changed.insert(ss_changed.begin(),ss_changed.end());
+  }
+  return changed;
 }
 
 void

@@ -216,6 +216,30 @@ setBulkData (const Teuchos::RCP<const Teuchos_Comm>& comm)
     basalMeshStruct->setBulkData (comm);
   }
 
+  // This mesh copies the basal fields into the 3d mesh (and computes the 3d coordinates)
+  // only here, so these basal fields cannot change in time. The Extruded discretization
+  // ('Method: Extruded') supports time-dependent basal fields.
+  const auto basal_td_inputs = basalMeshStruct->getTimeDependentInputs();
+  if (Teuchos::nonnull(basal_td_inputs)) {
+    using TAS = Teuchos::Array<std::string>;
+    TAS fixed = {params->get<std::string>("Thickness Field Name","thickness"),
+                 params->get<std::string>("Surface Height Field Name","surface_height")};
+    for (const std::string list : {"Extrude Basal Node Fields", "Extrude Basal Elem Fields",
+                                   "Interpolate Basal Node Layered Fields", "Interpolate Basal Elem Layered Fields"}) {
+      if (params->isType<TAS>(list)) {
+        for (const auto& name : params->get<TAS>(list)) {
+          fixed.push_back(name);
+        }
+      }
+    }
+    for (const auto& name : fixed) {
+      TEUCHOS_TEST_FOR_EXCEPTION (basal_td_inputs->hasField(name), std::runtime_error,
+          "[ExtrudedSTKMeshStruct] Error! The basal field '" << name << "' depends on time, but this mesh\n"
+          "  uses it only at creation (for the 3d geometry, or to extrude/interpolate it in the 3d mesh).\n"
+          "  Remove 't' from its 'Field Expression', or use 'Method: Extruded' for the discretization.\n");
+    }
+  }
+
   constexpr auto LAYER  = LayeredMeshOrdering::LAYER;
 
   bool useGlimmerSpacing = params->get("Use Glimmer Spacing", false);

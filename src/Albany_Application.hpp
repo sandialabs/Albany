@@ -1155,7 +1155,9 @@ void
   }
 
   //! Bring the time-dependent input fields of the discretization to the given time
-  //! (the 'Time' parameter is used instead, if there is one; see fixTime).
+  //! (the 'Time' parameter is used instead, if there is one; see fixTime). For steady
+  //! and continuation solves without a 'Time' parameter, the inputs are evaluated at
+  //! 'Discretization -> Time Dependent Inputs -> Steady Evaluation Time' (default 0).
   //! Cheap if the time hasn't changed since the last call, or if the discretization
   //! has no time-dependent inputs. If some input fields change, the memoizer is rebooted,
   //! since fields computed from those inputs may have been saved.
@@ -1274,8 +1276,12 @@ void
   mutable int               phxGraphVisDetail;
   mutable int               stateGraphVisDetail;
 
-  //! Time of the last update of the time-dependent input fields (empty: never updated)
+  //! Time of the last update of the time-dependent input fields (empty: never updated,
+  //! or the mesh changed since then)
   std::optional<double> time_dependent_inputs_time_;
+
+  //! Time at which time-dependent inputs are evaluated when the solver has no time
+  double steady_inputs_time_ = 0.0;
 
   StateManager stateMgr;
 

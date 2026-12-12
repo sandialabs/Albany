@@ -320,11 +320,13 @@ public:
   // --- Time-dependent input fields --- //
 
   // Whether any input field (on this mesh or its side meshes) changes in time
-  virtual bool hasTimeDependentInputs () const { return false; }
+  virtual bool hasTimeDependentInputs () const;
 
-  // Bring the time-dependent input fields to time t, and return the names of the
-  // states whose values changed (empty if none did, e.g. if t hasn't changed)
-  virtual std::set<std::string> updateTimeDependentInputs (const double /* t */) { return {}; }
+  // Bring the time-dependent input fields (on this mesh and its side meshes) to time t,
+  // and update the per-element state arrays. Return the names of the states whose values
+  // changed. The fields are recomputed even if t hasn't changed (Application skips repeated
+  // times), so that an update after the mesh changed sees the new mesh. Collective.
+  virtual std::set<std::string> updateTimeDependentInputs (const double t);
 
   // --- Methods to write solution in the output file --- //
 
