@@ -17,7 +17,8 @@
 //  - each of the 'Number Of Fields' fields must have its sublist
 //  - (with Exodus) a 'Time Series' field, read from a file written on the basal mesh's nodes,
 //    is interpolated in time and clamped past the record (and not stored again while clamped);
-//    'Field Origin: Mesh' without a 'File Name' needs a mesh read from one Exodus file
+//    'Field Origin: Mesh' without a 'File Name' needs a mesh read from one Exodus file; with
+//    'Interpolation: Exact', times that are not stored times are rejected by checkExactTimes
 
 #include "Albany_config.h"
 #include "Albany_UnitTestSession.hpp"
@@ -446,7 +447,18 @@ TEUCHOS_UNIT_TEST (TimeDependentInputs, TimeSeries)
   };
   TEST_THROW (create_disc(comm,"STK2D",from_mesh_file),std::logic_error);
 
-  // Errors: misspelled options, a file on another mesh
+  // 'Interpolation: Exact': the times where the field is needed must be stored times
+  auto exact_series = [&](Teuchos::ParameterList& req) {
+    add_series(req);
+    req.sublist("Field 7").sublist("Time Series").set<std::string>("Interpolation","Exact");
+  };
+  auto exact_disc = create_disc(comm,"STK2D",exact_series);
+  const auto managers = exact_disc->getTimeDependentInputManagers();
+  TEST_EQUALITY (managers.size(),std::size_t(1));  // the basal mesh's (its disc is listed twice)
+  TEST_NOTHROW (managers[0]->checkExactTimes({0.0,2.0},"test"));
+  TEST_THROW (managers[0]->checkExactTimes({0.0,0.5},"test"),std::runtime_error);
+
+  // Errors: misspelled options, and a series with another source (an expression)
   auto bad_option = [&](Teuchos::ParameterList& req) {
     add_series(req);
     req.sublist("Field 7").sublist("Time Series").set<std::string>("Interpolaton","Linear");

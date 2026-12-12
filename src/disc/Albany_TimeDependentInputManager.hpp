@@ -96,6 +96,11 @@ public:
   // changed). Returns the names of the states that changed. Collective.
   std::set<std::string> update (const double t);
 
+  // Check that every time in times (model times) is a stored time of each time series field
+  // with 'Interpolation: Exact' (e.g., the times of the responses of a transient calibration).
+  // source says where the times come from, for the error message.
+  void checkExactTimes (const std::vector<double>& times, const std::string& source) const;
+
 private:
   struct ExprField {
     std::string           name;    // the state name

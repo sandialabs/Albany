@@ -2,6 +2,8 @@
 
 #include <Teuchos_ParameterListExceptions.hpp>
 
+#include <algorithm>
+
 namespace Albany
 {
 
@@ -26,6 +28,30 @@ hasTimeDependentInputs () const
     }
   }
   return false;
+}
+
+std::vector<Teuchos::RCP<TimeDependentInputManager>> AbstractDiscretization::
+getTimeDependentInputManagers () const
+{
+  std::vector<Teuchos::RCP<TimeDependentInputManager>> managers;
+  auto add = [&](const Teuchos::RCP<TimeDependentInputManager>& m) {
+    if (Teuchos::nonnull(m) and std::find(managers.begin(),managers.end(),m)==managers.end()) {
+      managers.push_back(m);
+    }
+  };
+
+  const auto mesh = getMeshStruct();
+  if (Teuchos::nonnull(mesh)) {
+    add(mesh->getTimeDependentInputs());
+  }
+  for (const auto& it : sideSetDiscretizations) {
+    if (it.second.get()!=this) {
+      for (const auto& m : it.second->getTimeDependentInputManagers()) {
+        add(m);
+      }
+    }
+  }
+  return managers;
 }
 
 std::set<std::string> AbstractDiscretization::
