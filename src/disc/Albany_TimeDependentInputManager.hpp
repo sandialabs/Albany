@@ -7,35 +7,45 @@
 #ifndef ALBANY_TIME_DEPENDENT_INPUT_MANAGER_HPP
 #define ALBANY_TIME_DEPENDENT_INPUT_MANAGER_HPP
 
+#include "Albany_CommTypes.hpp"
 #include "Albany_KokkosTypes.hpp"
 #include "Albany_ThyraTypes.hpp"
+#include "Albany_TimeSeriesField.hpp"
 
 #include <Teuchos_FancyOStream.hpp>
 #include <Teuchos_ParameterList.hpp>
 #include <Teuchos_RCP.hpp>
 
 #include <functional>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace Albany {
 
+class ExodusFileNodes;
+
 /*
  * The input fields of one mesh whose values change in time, and how to bring them to a time t.
  *
- * Built from the 'Required Fields Info' entries of the mesh. In this version, a field is
- * time-dependent if its sublist has 'Time Dependent: true'. It must be an input ('Field Usage'
- * Input or Input-Output) with 'Field Origin: File' and a 'Field Expression', which can use the
- * time 't' (e.g., ['a=2', 'x+a*sin(t)']). The static load of the mesh skips these fields: they
- * get their values at the first update.
+ * Built from the 'Required Fields Info' entries of the mesh. An input field ('Field Usage' Input
+ * or Input-Output) is time-dependent if
+ *  - it has 'Time Dependent: true', 'Field Origin: File' and a 'Field Expression', which can use
+ *    the time 't' (e.g., ['a=2', 'x+a*sin(t)']);
+ *  - or it has a 'Time Series' sublist: the field is read from the time steps of an Exodus
+ *    file on the same mesh, and interpolated in time (see TimeSeriesField and TimeAxis).
+ * The static load of the mesh skips these fields: they get their values at the first update.
  *
  * The manager writes the new values in the mesh fields (nodal fields, through MeshAccess), and
  * returns the names of the states that changed. Copying them into the per-element state arrays,
  * and everything downstream, is the job of the caller (see AbstractDiscretization).
  *
  * The manager does not skip repeated times (Application does), so that an update after
- * the mesh changed (e.g., after adaptation) re-evaluates the fields on the new mesh.
+ * the mesh changed (e.g., after adaptation) re-evaluates the fields on the new mesh. A time
+ * series is stored again only if its snapshots or weights changed since the last store (e.g.,
+ * not while the time stays past the end of its record).
  */
 class TimeDependentInputManager
 {
@@ -52,12 +62,23 @@ public:
 
     // Store a nodal field in the mesh. The values live on a space returned by get_nodes.
     std::function<void(const std::string& name, const Teuchos::RCP<const Thyra_MultiVector>& values)> store_nodal_field;
+
+    Teuchos::RCP<const Teuchos_Comm> comm;
+
+    // The Exodus file the mesh was read from, for 'Field Origin: Mesh' time series: only for a
+    // mesh read from one Exodus file (not from per-rank files). If there is none, why not (for
+    // the error).
+    std::string mesh_file_name;
+    std::string no_mesh_file_reason = "the mesh was not read from an Exodus file";
+
+    // Whether this mesh type can hold time series read from files
+    bool supports_time_series = false;
   };
 
   explicit TimeDependentInputManager (const MeshAccess& mesh_access);
 
   // Whether a 'Required Fields Info' entry is a time-dependent input, i.e., it has
-  // 'Time Dependent: true' (throws if the entry can't be time-dependent)
+  // 'Time Dependent: true' or a 'Time Series' (throws if the entry can't be time-dependent)
   static bool isTimeDependent (const Teuchos::ParameterList& field_params);
 
   // Whether a 'Required Fields Info' list has any time-dependent input
@@ -67,12 +88,12 @@ public:
   // added (e.g., listed again for another side of the same mesh) is replaced.
   void addFields (const Teuchos::ParameterList& req_fields_info);
 
-  bool empty () const { return m_fields.empty(); }
+  bool empty () const { return m_fields.empty() and m_series.empty(); }
   bool hasField (const std::string& name) const;
   std::vector<std::string> names () const;
 
-  // Bring all the fields to time t, and store them in the mesh.
-  // Returns the names of the states that changed. Collective.
+  // Bring all the fields to time t, and store them in the mesh (the time series whose values
+  // changed). Returns the names of the states that changed. Collective.
   std::set<std::string> update (const double t);
 
 private:
@@ -82,8 +103,24 @@ private:
     bool                  scalar;
   };
 
+  struct SeriesField {
+    std::string                      name;     // the state name
+    Teuchos::RCP<TimeSeriesField>    series;
+    Teuchos::RCP<Thyra_MultiVector>  values;   // work space for the current values
+    bool                             warned = false;  // about a time out of the stored range
+    // The snapshots and weights of the values last stored in the mesh (none: not stored yet)
+    std::optional<TimeAxis::Bracket> stored;
+  };
+
+  // Build the time series of one 'Required Fields Info' entry
+  SeriesField createSeriesField (const std::string& name, const Teuchos::ParameterList& field_params);
+
   MeshAccess              m_mesh_access;
   std::vector<ExprField>  m_fields;
+  std::vector<SeriesField> m_series;
+
+  // The nodes of each file read, matched with the mesh nodes (shared by the fields of a file)
+  std::map<std::string,Teuchos::RCP<const ExodusFileNodes>> m_files;
 
   // computeField prints a line for each field: keep the updates quiet
   Teuchos::RCP<Teuchos::FancyOStream> m_quiet_out;

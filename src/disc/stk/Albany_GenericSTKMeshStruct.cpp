@@ -869,6 +869,23 @@ addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
     access.store_nodal_field = [this](const std::string& name, const Teuchos::RCP<const Thyra_MultiVector>& values) {
       setInputFieldOnMesh (name, "Node Scalar/Vector", true, getInputFieldsEntities(true), values->range(), *values);
     };
+    access.comm = comm;
+    // 'Field Origin: Mesh' time series are read from the mesh file, on rank 0: only for a mesh
+    // read by Ioss from one file. With 'Use Serial Mesh: false' and more than one rank, Ioss
+    // reads per-rank files instead (<name>.<np>.<rank>); and other methods (e.g., STKExtruded,
+    // whose 'Exodus Input File Name' is the basal mesh) don't read their mesh from that file.
+    const std::string method = params->isType<std::string>("Method") ? params->get<std::string>("Method") : "";
+    const bool serial_file = comm->getSize()==1 or
+                             (params->isType<bool>("Use Serial Mesh") and params->get<bool>("Use Serial Mesh"));
+    if (method!="Exodus" and method!="Ioss") {
+      access.no_mesh_file_reason = "the mesh is not read from an Exodus file of its own ('Method: " + method + "')";
+    } else if (not serial_file) {
+      access.no_mesh_file_reason = "the mesh is read from per-rank files ('Use Serial Mesh: false', with more\n"
+                                   "  than one rank)";
+    } else if (params->isType<std::string>("Exodus Input File Name")) {
+      access.mesh_file_name = params->get<std::string>("Exodus Input File Name");
+    }
+    access.supports_time_series = true;
     m_td_inputs = Teuchos::rcp(new TimeDependentInputManager(access));
   }
 

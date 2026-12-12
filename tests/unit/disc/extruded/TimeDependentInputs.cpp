@@ -15,6 +15,9 @@
 //  - an expression can use 't' only if the field is time dependent, and then 't' can't be
 //    one of its parameters
 //  - each of the 'Number Of Fields' fields must have its sublist
+//  - (with Exodus) a 'Time Series' field, read from a file written on the basal mesh's nodes,
+//    is interpolated in time and clamped past the record (and not stored again while clamped);
+//    'Field Origin: Mesh' without a 'File Name' needs a mesh read from one Exodus file
 
 #include "Albany_config.h"
 #include "Albany_UnitTestSession.hpp"
@@ -24,6 +27,11 @@
 #include "Albany_StateInfoStruct.hpp"
 #include "Albany_TimeDependentInputManager.hpp"
 #include "Albany_ThyraUtils.hpp"
+#include "Albany_CombineAndScatterManager.hpp"
+#include "Albany_Gather.hpp"
+#ifdef ALBANY_EXODUS
+#include "Albany_ExodusNodalIO.hpp"
+#endif
 
 #include <Teuchos_UnitTestHelpers.hpp>
 #include <Teuchos_LocalTestingHelpers.hpp>
@@ -124,6 +132,8 @@ create_disc (const Teuchos::RCP<const Teuchos_Comm>& comm,
     bsis->push_back(Teuchos::rcp(new StateStruct(name,NDTEN,{1,3})));
   }
   bsis->push_back(Teuchos::rcp(new StateStruct("vec",NDTEN,{1,3,vec_dim})));
+  // Only used by the TimeSeries test
+  bsis->push_back(Teuchos::rcp(new StateStruct("smb",NDTEN,{1,3})));
 
   // Volume states, extruded from the basal ones
   auto sis = Teuchos::rcp(new StateInfoStruct());
@@ -331,3 +341,121 @@ TEUCHOS_UNIT_TEST (TimeDependentInputs, MissingFieldSublist)
   f1.set<std::string>("Field Name","gamma");
   TEST_ASSERT (Albany::TimeDependentInputManager::hasTimeDependentFields(req));
 }
+
+#ifdef ALBANY_EXODUS
+TEUCHOS_UNIT_TEST (TimeDependentInputs, TimeSeries)
+{
+  using namespace Albany;
+  using TAS = Teuchos::Array<std::string>;
+
+  auto comm = getDefaultComm();
+  const std::string file = "td_inputs_smb_np" + std::to_string(comm->getSize()) + ".exo";
+
+  // The series: smb(t_k) = (k+1)*(x+2y) at t_k = 0, 1, 2
+  auto smb_ex = [](const double x, const double y, const double t) {
+    const double tc = std::min(std::max(t,0.0),2.0);
+    return (tc+1)*(x + 2*y);
+  };
+
+  // Write the file on the nodes of the basal mesh: gather the GIDs and coordinates on rank 0
+  {
+    auto disc  = create_disc(comm,"STK2D");
+    auto bdisc = disc->getSideSetDiscretizations().at("basalside");
+    const auto node_dof_mgr = bdisc->getNodeDOFManager();
+    const auto ov_vs = node_dof_mgr->ov_vs();
+    const int basal_dim = bdisc->getNumDim();
+    const auto& node_coords = bdisc->getCoordinates();
+
+    auto ov_coords = Thyra::createMembers(ov_vs,2);
+    auto ov_data = getNonconstLocalData(*ov_coords);
+    for (int lid=0; lid<getLocalSubdim(ov_vs); ++lid) {
+      ov_data[0][lid] = node_coords[basal_dim*lid];
+      ov_data[1][lid] = node_coords[basal_dim*lid+1];
+    }
+
+    Teuchos::Array<GO> all_gids;
+    gatherV(comm,getGlobalElements(node_dof_mgr->vs())(),all_gids,0);
+    Teuchos::RCP<const Thyra_VectorSpace> serial_vs = createVectorSpace(comm,all_gids);
+    auto cas = createCombineAndScatterManager(serial_vs,ov_vs);
+    auto serial_coords = Thyra::createMembers(serial_vs,2);
+    cas->combine(*ov_coords,*serial_coords,CombineMode::INSERT);
+
+    if (comm->getRank()==0) {
+      const auto c = getLocalData(*serial_coords);
+      std::vector<int64_t> ids;
+      std::vector<double> x, y;
+      for (int i=0; i<all_gids.size(); ++i) {
+        ids.push_back(all_gids[i]+1);
+        x.push_back(c[0][i]);
+        y.push_back(c[1][i]);
+      }
+      std::vector<std::vector<std::vector<double>>> values(3,std::vector<std::vector<double>>(1));
+      for (int k=0; k<3; ++k) {
+        for (std::size_t n=0; n<ids.size(); ++n) {
+          values[k][0].push_back(smb_ex(x[n],y[n],k));
+        }
+      }
+      exodus::writeNodalTimeSeries(file,2,ids,x,y,{},{0.0,1.0,2.0},{"smb"},values);
+    }
+    comm->barrier();
+  }
+
+  // A disc that reads it
+  auto add_series = [&](Teuchos::ParameterList& req) {
+    req.set<int>("Number Of Fields",8);
+    auto& f = req.sublist("Field 7");
+    f.set<std::string>("Field Name","smb");
+    f.set<std::string>("Field Type","Node Scalar");
+    f.set<std::string>("Field Origin","File");
+    auto& ts = f.sublist("Time Series");
+    ts.set<std::string>("File Name",file);
+    ts.set<std::string>("Interpolation","Linear");
+    ts.set<std::string>("Out Of Range","Clamp");
+  };
+  auto disc  = create_disc(comm,"STK2D",add_series);
+  auto bdisc = disc->getSideSetDiscretizations().at("basalside");
+  auto td_inputs = bdisc->getMeshStruct()->getTimeDependentInputs();
+  TEST_ASSERT (td_inputs->hasField("smb"));
+
+  auto bmfa = bdisc->getMeshStruct()->get_field_accessor();
+  const auto& bcoords = bdisc->getCoords();
+  for (double t : {0.5, 1.0, 1.75, 5.0}) {
+    const auto changed = disc->updateTimeDependentInputs(t);
+    TEST_ASSERT (changed.count("smb")==1);
+    for (int ws=0; ws<bdisc->getNumWorksets(); ++ws) {
+      auto smb_h = bmfa->getElemStates()[ws].at("smb").host();
+      for (int ie=0; ie<smb_h.extent_int(0); ++ie) {
+        for (int in=0; in<smb_h.extent_int(1); ++in) {
+          const double* xy = bcoords[ws][ie][in];
+          TEST_FLOATING_EQUALITY (smb_h(ie,in)+10,smb_ex(xy[0],xy[1],t)+10,1e-12);
+        }
+      }
+    }
+  }
+
+  // Still past the end of the record: the same snapshot, so the field is not stored again
+  TEST_ASSERT (disc->updateTimeDependentInputs(6.0).count("smb")==0);
+
+  // 'Field Origin: Mesh' without a 'File Name' reads the mesh's own file: there is none for an
+  // STK2D mesh
+  auto from_mesh_file = [&](Teuchos::ParameterList& req) {
+    add_series(req);
+    auto& f = req.sublist("Field 7");
+    f.set<std::string>("Field Origin","Mesh");
+    f.sublist("Time Series").remove("File Name");
+  };
+  TEST_THROW (create_disc(comm,"STK2D",from_mesh_file),std::logic_error);
+
+  // Errors: misspelled options, a file on another mesh
+  auto bad_option = [&](Teuchos::ParameterList& req) {
+    add_series(req);
+    req.sublist("Field 7").sublist("Time Series").set<std::string>("Interpolaton","Linear");
+  };
+  TEST_THROW (create_disc(comm,"STK2D",bad_option),std::logic_error);
+  auto bad_ts = [&](Teuchos::ParameterList& req) {
+    add_series(req);
+    req.sublist("Field 7").set<TAS>("Field Expression",{"x"});
+  };
+  TEST_THROW (create_disc(comm,"STK2D",bad_ts),std::logic_error);
+}
+#endif

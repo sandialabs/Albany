@@ -229,6 +229,28 @@ IF(NOT Kokkos_ENABLE_CUDA)
   add_test(${testName} ${Albany.exe} input_mismip_transient_2d.yaml)
   set_tests_properties(${testName}  PROPERTIES LABELS "LandIce;Forward;Implcit" FIXTURES_REQUIRED MismipMeshSetup2d)
 
+  # The same test, with the forcing read from time series in Exodus files: linear interpolation,
+  # a periodic record (with file times in days) and clamping past the record. The series give the
+  # same forcing at the times the model is evaluated, so the responses must match the test above.
+  # The files are written by make_mismip_forcing_series, from the nodes of the mesh.
+  if (ALBANY_EXODUS)
+    add_executable(make_mismip_forcing_series make_mismip_forcing_series.cpp)
+    target_link_libraries(make_mismip_forcing_series PRIVATE albanyLib)
+    add_test(NAME ${testNameRoot}_MISMIP_Forcing_Series_Setup
+             COMMAND make_mismip_forcing_series ../AsciiMeshes/MISMIP/mismip_2d.exo)
+    set_tests_properties(${testNameRoot}_MISMIP_Forcing_Series_Setup
+                         PROPERTIES LABELS "LandIce" FIXTURES_SETUP MismipForcingSeries)
+
+    foreach (variant IN ITEMS series series_periodic series_clamp)
+      set (testName ${testNameRoot}_MISMIP_Transient_2d_Impl_${variant})
+      configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_mismip_transient_2d_${variant}.yaml
+                      ${CMAKE_CURRENT_BINARY_DIR}/input_mismip_transient_2d_${variant}.yaml)
+      add_test(${testName} ${Albany.exe} input_mismip_transient_2d_${variant}.yaml)
+      set_tests_properties(${testName} PROPERTIES LABELS "LandIce;Forward;Implcit"
+                           FIXTURES_REQUIRED "MismipMeshSetup2d;MismipForcingSeries")
+    endforeach()
+  endif()
+
   set (testName ${testNameRoot}_MISMIP_Transient_Expl)
   configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_mismip_transient_expl.yaml
                   ${CMAKE_CURRENT_BINARY_DIR}/input_mismip_transient_expl.yaml)
