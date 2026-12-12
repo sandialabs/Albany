@@ -313,6 +313,17 @@ list (APPEND HEADERS
   disc/stk/STKConnManager.hpp
 )
 
+if (ALBANY_EXODUS)
+  list (APPEND SOURCES
+    disc/Albany_ExodusNodalIO.cpp
+    disc/Albany_ExodusTimeSeriesReader.cpp
+  )
+  list (APPEND HEADERS
+    disc/Albany_ExodusNodalIO.hpp
+    disc/Albany_ExodusTimeSeriesReader.hpp
+  )
+endif()
+
 if (ALBANY_STK_REBALANCE)
   list (APPEND SOURCES
     disc/stk/percept/stk_rebalance/GeomDecomp.cpp
