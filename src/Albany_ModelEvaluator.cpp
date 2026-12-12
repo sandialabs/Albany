@@ -19,6 +19,8 @@
 #include "Teuchos_ScalarTraits.hpp"
 #include "Teuchos_TestForException.hpp"
 
+#include <limits>
+
 // uncomment the following to write stuff out to matrix market to debug
 //#define WRITE_TO_MATRIX_MARKET
 
@@ -1181,10 +1183,13 @@ evalModelImpl(const Thyra_InArgs&  inArgs,
   bool const is_dynamic =
       Teuchos::nonnull(x_dot) || Teuchos::nonnull(x_dotdot);
 
-  const ST curr_time =
-      (Teuchos::nonnull(x_dot) || Teuchos::nonnull(x_dotdot)) ?
-          inArgs.get_t() :
-          0.0;
+  // Use the time given by the caller whenever the model supports it, also when x_dot
+  // is not set: evaluations without x_dot (e.g., responses evaluated by Piro at the
+  // response times of a transient run) still happen at a definite time.
+  // Steady problems don't support IN_ARG_t: they have no time. Their evaluations get t=0,
+  // as before (some evaluators use the time, e.g., time-dependent Dirichlet conditions).
+  const bool has_time = inArgs.supports(Thyra_ModelEvaluator::IN_ARG_t);
+  const ST curr_time = has_time ? inArgs.get_t() : 0.0;
 
   double dt = 0.0; //time step 
   if (is_dynamic == true) {
@@ -1223,6 +1228,15 @@ evalModelImpl(const Thyra_InArgs&  inArgs,
   //
   // Compute the functions
   //
+
+  // Bring the time-dependent input fields to the current time. This must happen here,
+  // for every evaluation, rather than in a time-integrator observer: implicit steppers
+  // evaluate at stage times, rejected steps are retried at other times, the adjoint
+  // calls the model with the forward time, and ROL may step without the integrator loop.
+  // It is a no-op if the time hasn't changed or there are no time-dependent inputs.
+  // Without a time, pass NaN rather than the 0 above, so that the inputs can't use it by
+  // mistake.
+  app->updateTimeDependentInputs(has_time ? curr_time : std::numeric_limits<double>::quiet_NaN());
 
   // Setup Phalanx data before functions are computed
   app->getPhxSetup()->pre_eval();
