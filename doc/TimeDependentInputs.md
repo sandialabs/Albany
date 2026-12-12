@@ -1,0 +1,152 @@
+# Time-dependent input fields
+
+Input fields (e.g., a surface mass balance, a basal melt rate, observations for a
+calibration) can change in time. Such a field is an entry of `Required Fields Info`, as
+any input field, whose values come either from
+
+- an expression in the time `t`, or
+- a time series stored in an Exodus file: snapshots at given times, interpolated in time.
+
+Before each evaluation at a new time, Albany computes the fields at that time and stores
+them in the mesh. The evaluators that load input states (`Load State Field`,
+`Load Side Set State Field`) read them at every evaluation, so they see the new values.
+The mesh doesn't load these fields when it is created: they get their values at the first
+evaluation.
+
+## Which time is used
+
+- Transient solves (Tempus): the time of each evaluation, including the stages of a
+  stepper and the adjoint sweep of a transient sensitivity or calibration.
+- Steady and continuation solves: the value of the `Time` parameter, if the problem has
+  one, and otherwise `Steady Evaluation Time`. It has no default, since any value would be
+  arbitrary: without either, the first evaluation stops with an error.
+
+```yaml
+Discretization:
+  Time Dependent Inputs:
+    Steady Evaluation Time: 2.5
+```
+
+## Fields from an expression in `t`
+
+An input field with `Field Origin: File`, a `Field Expression` and `Time Dependent: true`
+is time-dependent, and its expression can use the time `t`:
+
+```yaml
+Field 2:
+  Field Name: obs_solution
+  Field Type: Node Scalar
+  Field Origin: File
+  Field Expression: ['t0=2.5', '1.0-0.05*x*x+(t-t0)']
+  Time Dependent: true
+```
+
+Without `Time Dependent: true`, the field is static, and its expression can use `t` only as
+one of its parameters (e.g., `['t=10', 't*x']`): an expression that uses `t` without defining
+it is an error. Conversely, the expression of a time-dependent field can't define `t`. Only
+`Node Scalar` and `Node Vector` fields can depend on time.
+
+Example: `tests/landIce/EllipticMockModel/input_slab_mockmodel_fwd_steady_time.yaml`.
+
+## Fields from a time series in an Exodus file
+
+A `Time Series` sublist reads the field from the time steps of an Exodus file:
+
+```yaml
+Field 3:
+  Field Name: forcing
+  Field Type: Node Scalar
+  Field Origin: File
+  Time Series:
+    File Name: forcing_series.exo
+    Interpolation: Linear      # Linear, Piecewise Constant, Closest, Exact
+    Out Of Range: Clamp        # Clamp or Error
+```
+
+The `Time Series` options (all optional, except the file):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `File Name` | | The Exodus file. With `Field Origin: Mesh` it defaults to the mesh's own input file, for an STK mesh read from one Exodus file (`Method: Exodus` or `Ioss`, and `Use Serial Mesh: true` or one rank); otherwise it must be given. |
+| `File Format` | `Exodus` | Only Exodus for now. |
+| `Database Field Name` | the `Field Name` | The name of the variable in the file. |
+| `Source Mesh` | `Same` | Only `Same` for now: the file is on the simulation mesh (see below). |
+| `Interpolation` | `Linear` | How to get values between stored times (see below). |
+| `Out Of Range` | `Clamp` | Before the first or after the last stored time: `Clamp` uses the first or last snapshot (and prints a warning once), `Error` stops. |
+| `Time Scale`, `Time Offset` | 1, 0 | model time = scale × file time + offset (e.g., `Time Scale: 0.0027397260273972603` for file times in days and model times in years). |
+| `Period`, `Period Start` | 0 (none), 0 | If `Period` > 0, the record repeats with this period (in model time), and all the stored times must lie in [`Period Start`, `Period Start` + `Period`). Blending between the last and the first stored times wraps around. |
+| `Time Tolerance` | 1e-10 | A time within this tolerance (relative to the length of the record, or to the period) of a stored time is that stored time. |
+| `Mesh Check Tolerance` | 1e-6 | Tolerance (relative to the diagonal of the mesh's bounding box) of the check of the file's coordinates against the mesh's. |
+
+In the field sublist, `Scale Factor` (a number, or one per component) multiplies the
+values read from the file, as for static fields.
+
+The interpolation modes, with t_k ≤ t < t_k+1:
+
+- `Linear`: blends the snapshots at t_k and t_k+1.
+- `Piecewise Constant`: the snapshot at t_k.
+- `Closest`: the snapshot at the stored time closest to t.
+- `Exact`: as `Closest`, but meant for data that must be used only at the stored times,
+  e.g., the observations of a transient calibration. At setup, Albany checks that the
+  response times of the ROL analysis are stored times: the `Response Time List` of a
+  `Sum Over Times` response, or the final time of the Tempus integrator for a
+  `Final Time` response. A missing time is an error, which lists the stored times.
+
+### The file
+
+- A single (not decomposed) Exodus file, with the same nodes as the mesh where the field
+  lives: same number of nodes, same node ids, and the same coordinates for each id.
+  Albany checks this when it reads the file, and stops if they don't match (the remap of a
+  field from another mesh is not available yet). A file written by Albany on the same mesh
+  has the right ids.
+- For a side mesh of an extruded mesh:
+  - `Method: Extruded`: `basalside` and `upperside` are both the basal mesh, so the file
+    has the basal nodes and ids.
+  - `Method: STKExtruded`: each side mesh has its nodes with their ids in the 3d mesh. E.g.,
+    with `Columnwise Ordering: false`, the node ids of the upper surface are the basal ids
+    plus the largest basal id times the number of layers.
+- Only the coordinates that both the file and the mesh have are compared: a 2d file (x, y)
+  works for the upper surface of a 3d mesh.
+- Scalar fields are the variable `Database Field Name`. The components of vector fields
+  (`Vector Dim`) are named `name_x`, `name_y`, `name_z`, or `name_1`, `name_2`, ... or
+  `name_01`, `name_02`, ... (names compared ignoring case).
+- The times must increase. Rank 0 reads one snapshot at a time, when needed, and keeps
+  the last two.
+
+Examples (in `tests/landIce/FO_Test`):
+
+- `input_mismip_transient_2d_series.yaml`: linear interpolation.
+- `input_mismip_transient_2d_series_periodic.yaml`: periodic record, file times in days.
+- `input_mismip_transient_2d_series_clamp.yaml`: times past the end of the record.
+- `input_mismip_transient_opt_mu_tempus_sum_over_times_series.yaml`: observations for a
+  transient calibration, with `Exact`.
+
+The files are written by `make_mismip_forcing_series.cpp` and
+`make_mismip_observation_series.cpp` (test fixtures), with the functions in
+`src/disc/Albany_ExodusNodalIO.hpp`.
+
+## Limitations
+
+- Time series need Albany built with the Exodus library (SEACASExodus in Trilinos), and an
+  STK mesh. Omega_h meshes support fields from expressions in `t`, but not time series yet.
+- Only nodal fields (`Node Scalar`, `Node Vector`). Layered fields and quadrature-point
+  fields are not supported.
+- Fields that are used only when the mesh is built cannot change in time: the thickness
+  and surface height that define the geometry of an extruded mesh, and, with
+  `Method: STKExtruded`, the basal fields extruded or interpolated in the 3d mesh (use
+  `Method: Extruded`, which re-extrudes them when they change). These are errors.
+- A time-dependent field cannot be a distributed parameter controlled by the solver. A
+  distributed parameter that is not a solver parameter (e.g., the data of a misfit
+  response) is updated with the field.
+
+## Notes for developers
+
+- `Application::updateTimeDependentInputs(t)`, called before each evaluation, does nothing
+  if the time did not change. Otherwise it updates the discretization
+  (`AbstractDiscretization::updateTimeDependentInputs`), refreshes the distributed
+  parameters that hold these fields, and reboots the memoizer.
+- Each mesh owns a `TimeDependentInputManager` (`AbstractMeshStruct::getTimeDependentInputs`),
+  built from its `Required Fields Info`. The time series engine is in `src/utility`
+  (`TimeAxis`, `TimeSeriesField`, and the reader and remapper interfaces).
+- Code that copies or precomputes from an input field at setup won't see it change. No
+  LandIce problem does this: the evaluators load input states at every evaluation.
