@@ -131,6 +131,7 @@ list (APPEND SOURCES
   utility/Albany_StringUtils.cpp
   utility/Albany_ThyraCrsMatrixFactory.cpp
   utility/Albany_TimeAxis.cpp
+  utility/Albany_TimeSeriesField.cpp
   # utility/Albany_ThyraBlockedCrsMatrixFactory.cpp
   utility/Albany_ThyraUtils.cpp
   utility/Albany_TpetraThyraUtils.cpp
@@ -153,6 +154,10 @@ list (APPEND HEADERS
   utility/Albany_ThyraUtils.hpp
   utility/Albany_TpetraThyraUtils.hpp
   utility/Albany_TimeAxis.hpp
+  utility/Albany_TimeSeriesReader.hpp
+  utility/Albany_FieldRemapper.hpp
+  utility/Albany_IdentityFieldRemapper.hpp
+  utility/Albany_TimeSeriesField.hpp
   )
 
 option (ALBANY_BUILD_XML_YAML_CONVERTERS "Whether to build albany xml-yaml converter utils" OFF)
