@@ -267,14 +267,15 @@ void OmegahMeshFieldAccessor::createStateArrays (const WorksetArray<int>& workse
   }
 }
 
-void OmegahMeshFieldAccessor::transferNodeStatesToElemStates ()
+void OmegahMeshFieldAccessor::
+transferNodeStatesToElemStates (const std::set<std::string>& names)
 {
   auto elem_nodes_h = hostRead(OmegahGhost::getDownAdjacentEntsInClosureOfOwnedElms(*m_mesh, Omega_h::VERT));
   int num_elem_nodes = Omega_h::element_degree(m_mesh->family(), m_mesh->dim(), 0);
   int num_ws = elemStateArrays.size();
 
   for (const auto& st : nodal_sis) {
-    if (st->entity==StateStruct::NodalData)
+    if (st->entity==StateStruct::NodalData or names.count(st->name)==0)
       continue;
     const auto& dim = st->dim;
     const auto rank = st->dim.size();

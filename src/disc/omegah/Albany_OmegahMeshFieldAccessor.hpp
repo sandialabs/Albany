@@ -17,7 +17,8 @@ public:
   void addStateStruct(const Teuchos::RCP<StateStruct>& st) override;
 
   void createStateArrays (const WorksetArray<int>& worksets_sizes) override;
-  void transferNodeStatesToElemStates () override;
+  using AbstractMeshFieldAccessor::transferNodeStatesToElemStates;
+  void transferNodeStatesToElemStates (const std::set<std::string>& names) override;
   void transferElemStateToNodeState (const std::string& name) override;
 
   // TODO: move this in the base class?
