@@ -34,7 +34,8 @@ public:
   void addStateStruct(const Teuchos::RCP<StateStruct>& st) override;
 
   void createStateArrays (const WorksetArray<int>& worksets_sizes) override;
-  void transferNodeStatesToElemStates () override;
+  using AbstractMeshFieldAccessor::transferNodeStatesToElemStates;
+  void transferNodeStatesToElemStates (const std::set<std::string>& names) override;
   void transferElemStateToNodeState (const std::string& name) override;
 
   Teuchos::RCP<Teuchos::ParameterList> getParams() const {return params; }

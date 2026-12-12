@@ -267,7 +267,8 @@ void GenericSTKFieldContainer::createStateArrays (const WorksetArray<int>& works
   }
 }
 
-void GenericSTKFieldContainer::transferNodeStatesToElemStates ()
+void GenericSTKFieldContainer::
+transferNodeStatesToElemStates (const std::set<std::string>& names)
 {
   const auto ELEM_RANK = stk::topology::ELEM_RANK;
   const auto NODE_RANK = stk::topology::NODE_RANK;
@@ -277,7 +278,7 @@ void GenericSTKFieldContainer::transferNodeStatesToElemStates ()
   const auto& elem_buckets = bulkData->get_buckets(ELEM_RANK,select_owned_part);
 
   for (const auto& st : nodal_sis) {
-    if (st->entity==StateStruct::NodalData)
+    if (st->entity==StateStruct::NodalData or names.count(st->name)==0)
       continue;
     const auto& dim = st->dim;
     const auto rank = st->dim.size();

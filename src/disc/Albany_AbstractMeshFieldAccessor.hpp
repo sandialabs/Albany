@@ -14,6 +14,9 @@
 
 #include "Teuchos_RCP.hpp"
 
+#include <set>
+#include <string>
+
 namespace Albany {
 
 /*
@@ -67,7 +70,16 @@ public:
   virtual void createStateArrays (const WorksetArray<int>& worksets_sizes) = 0;
 
   // For NodalDataToElemNode states, populate elem state array from corresponding node state array
-  virtual void transferNodeStatesToElemStates () = 0;
+  virtual void transferNodeStatesToElemStates () {
+    std::set<std::string> names;
+    for (const auto& st : nodal_sis) {
+      names.insert(st->name);
+    }
+    transferNodeStatesToElemStates(names);
+  }
+  // Same, only for the states with the given names (names of other states are ignored), e.g. for
+  // input states whose nodal values changed after the mesh was set up. Elem states are synced to device.
+  virtual void transferNodeStatesToElemStates (const std::set<std::string>& names) = 0;
   // For a NodalDataToElemNode state, set the node state from the (Cell,Node[,...]) elem state.
   // Each nodal value is the average over all the elements containing the node (on all ranks),
   // so implementations may communicate with the other ranks: all ranks must call this.
