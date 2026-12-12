@@ -14,17 +14,22 @@
 //    layers sharing each level, and moves it into the basal nodal field
 //  - extruded, interpolated and clashing nodal states have no basal output state
 //  - global (scalar and vector) states view the mesh scalar/vector states
+//  - only the requested states are updated by the basal transferNodeStatesToElemStates(names)
+//    and by ExtrudedDiscretization::updateExtrudedStates(names)
 
 #include "Albany_UnitTestSession.hpp"
 #include "Albany_Utils.hpp"
 #include "Albany_CommUtils.hpp"
 #include "Albany_DiscretizationFactory.hpp"
+#include "Albany_ExtrudedDiscretization.hpp"
 #include "Albany_StateInfoStruct.hpp"
 
 #include <Teuchos_UnitTestHelpers.hpp>
 #include <Teuchos_LocalTestingHelpers.hpp>
 
 #include <cmath>
+#include <set>
+#include <string>
 #include <vector>
 
 namespace {
@@ -367,6 +372,72 @@ TEUCHOS_UNIT_TEST (ExtrudedMeshFieldAccessor, NodalOutputs)
         }
       }
     }
+  }
+}
+
+TEUCHOS_UNIT_TEST (ExtrudedMeshFieldAccessor, UpdateSomeStates)
+{
+  // Only the requested states are updated: in the basal mesh by transferNodeStatesToElemStates(names),
+  // in the 3d mesh by ExtrudedDiscretization::updateExtrudedStates(names)
+  using namespace Albany;
+
+  auto comm = getDefaultComm();
+  for (bool columnwise : {true, false}) {
+    out << " -> Columnwise Ordering: " << (columnwise ? "true" : "false") << "\n";
+    auto disc  = create_disc(comm,columnwise);
+    auto edisc = Teuchos::rcp_dynamic_cast<ExtrudedDiscretization>(disc,true);
+    auto bdisc = disc->getSideSetDiscretizations().at("basalside");
+    auto mfa   = disc->getMeshStruct()->get_field_accessor();
+    auto bmfa  = bdisc->getMeshStruct()->get_field_accessor();
+    const auto& coords  = disc->getCoords();
+    const auto& bcoords = bdisc->getCoords();
+    const int num_ws = disc->getNumWorksets();
+
+    auto zero_elem_state = [&](const auto& accessor, const std::string& name) {
+      for (int ws=0; ws<num_ws; ++ws) {
+        auto& state = accessor->getElemStates()[ws].at(name);
+        Kokkos::deep_copy(state.host(),0.0);
+        state.sync_to_dev();
+      }
+    };
+    zero_elem_state(bmfa,"beta");
+    zero_elem_state(bmfa,"dummy");
+    zero_elem_state(mfa,"beta");
+
+    // Basal mesh: only beta (= x+y) is loaded back from its nodal field
+    bmfa->transferNodeStatesToElemStates(std::set<std::string>{"beta"});
+    for (int ws=0; ws<num_ws; ++ws) {
+      auto b_h = bmfa->getElemStates()[ws].at("beta").host();
+      auto d_h = bmfa->getElemStates()[ws].at("dummy").host();
+      const int nbelem = b_h.extent_int(0);
+      for (int ie=0; ie<nbelem; ++ie) {
+        for (int in=0; in<b_h.extent_int(1); ++in) {
+          const double* xy = bcoords[ws][ie][in];
+          TEST_FLOATING_EQUALITY (b_h(ie,in)+1,xy[0]+xy[1]+1,tol); // shifted away from 0
+          TEST_EQUALITY (d_h(ie,in),0.0);
+        }
+      }
+    }
+
+    // 3d mesh: beta is extruded only when it is requested ('dummy' is not in 'Extrude Basal Fields')
+    auto check_3d_beta = [&](const bool extruded, const std::string& msg) {
+      out << "    checking 3d beta " << msg << "\n";
+      for (int ws=0; ws<num_ws; ++ws) {
+        auto b_h = mfa->getElemStates()[ws].at("beta").host();
+        const int nelem3d = b_h.extent_int(0);
+        for (int ie=0; ie<nelem3d; ++ie) {
+          for (int in=0; in<b_h.extent_int(1); ++in) {
+            const double* xyz = coords[ws][ie][in];
+            const double expected = extruded ? xyz[0]+xyz[1] : 0.0;
+            TEST_FLOATING_EQUALITY (b_h(ie,in)+1,expected+1,tol);
+          }
+        }
+      }
+    };
+    edisc->updateExtrudedStates({"dummy"});
+    check_3d_beta(false,"after updating other states");
+    edisc->updateExtrudedStates({"beta"});
+    check_3d_beta(true,"after updating beta");
   }
 }
 

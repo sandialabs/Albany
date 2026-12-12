@@ -47,7 +47,10 @@ public:
   void createStateArrays (const WorksetArray<int>& worksets_sizes);
 
   // While 3d states are ALL elem states, the basal MFA needs to call this
-  void transferNodeStatesToElemStates ();
+  void transferNodeStatesToElemStates () override;
+  // Same, only for the basal states with the given names. The 3d states extruded or
+  // interpolated from them are NOT updated: see ExtrudedDiscretization::updateExtrudedStates.
+  void transferNodeStatesToElemStates (const std::set<std::string>& basal_names) override;
 
   // 3d nodal states are stored ONLY as (Cell,Node[,...]) elem states, since there is
   // no 3d mesh database. For 3d nodal states that are neither extruded nor interpolated,
@@ -108,11 +111,14 @@ public:
 
   void setSolutionFieldsMetadata (const int neq) override;
 
-  void extrudeBasalFields (const Teuchos::Array<std::string>& basal_fields);
+  // verbose: print a line for each field (turn off for repeated updates, e.g. in time)
+  void extrudeBasalFields (const Teuchos::Array<std::string>& basal_fields,
+                           const bool verbose = true);
   // qp_ref_z: vertical reference coords (in [-1,1]) of the cell cubature points,
   // needed only if some of the fields are 3d QuadPoint states
   void interpolateBasalLayeredFields (const Teuchos::Array<std::string>& basal_fields,
-                                      const std::vector<double>& qp_ref_z = {});
+                                      const std::vector<double>& qp_ref_z = {},
+                                      const bool verbose = true);
 
   void setWorksetElements (const DualView<int**>& workset_elements) { m_workset_elements = workset_elements; }
 

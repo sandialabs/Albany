@@ -14,6 +14,8 @@
 #include "Albany_ThyraUtils.hpp"
 #include "Albany_NullSpaceUtils.hpp"
 
+#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -62,6 +64,11 @@ public:
   //! After mesh modification, need to update the element connectivity and nodal
   //! coordinates
   void updateMesh() override;
+
+  //! Recompute the 3d states extruded or interpolated from the given basal states (i.e., those
+  //! among them listed in 'Extrude Basal Fields' or 'Interpolate Basal Layered Fields'), e.g.
+  //! after the basal values changed in time. The basal elem states must be up to date.
+  void updateExtrudedStates (const std::set<std::string>& basal_names);
 
   //! Function that transforms an STK mesh of a unit cube (for LandIce problems)
   void transformMesh();
@@ -138,6 +145,11 @@ protected:
   //! Precompute some data divided by workset
   void computeWorksetInfo();
 
+  //! Extrude/interpolate the given basal states into the 3d states (see updateExtrudedStates)
+  void extrudeBasalStates (const Teuchos::Array<std::string>& extrude_names,
+                           const Teuchos::Array<std::string>& interpolate_names,
+                           const bool verbose);
+
   //! Compute nodesets information
   void computeNodeSets();
 
@@ -200,6 +212,10 @@ protected:
 
   // The underlying extruded mesh
   Teuchos::RCP<ExtrudedMesh> m_extruded_mesh;
+
+  // Vertical reference coords of the cell cubature points, for interpolating basal layered
+  // fields into 3d QuadPoint states (empty if the problem doesn't provide a cubature)
+  std::vector<double> m_qp_ref_z;
 
   // Sideset discretizations
   strmap_t<Teuchos::RCP<Thyra_LinearOp>>    projectors;
