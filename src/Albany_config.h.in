@@ -11,6 +11,7 @@
 #cmakedefine ALBANY_PANZER_EXPR_EVAL
 #cmakedefine ALBANY_ROL
 #cmakedefine ALBANY_SEACAS
+#cmakedefine ALBANY_EXODUS
 #cmakedefine ALBANY_STK_REBALANCE
 #cmakedefine ALBANY_TEKO
 #cmakedefine ALBANY_ZOLTAN
