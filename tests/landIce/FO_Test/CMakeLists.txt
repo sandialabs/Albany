@@ -214,6 +214,26 @@ IF(NOT Kokkos_ENABLE_CUDA)
       set (testName ${testNameRoot}_MISMIP_TransientOpt_Mu_Tempus_SumOverTimes)
       add_test(${testName} ${AlbanyAnalysis.exe} input_mismip_transient_opt_mu_tempus_sum_over_times.yaml)
       set_tests_properties(${testName}  PROPERTIES LABELS "LandIce;Transient;Analysis;Tempus;SumOverTimes;Scalar" FIXTURES_REQUIRED MismipCoarseMeshSetup2d)
+
+      # The same calibration, with the observed thickness read from a time series in an Exodus
+      # file, at the response times ('Interpolation: Exact'): the result must not change.
+      # The file is written by make_mismip_observation_series, from the nodes of the mesh.
+      if (ALBANY_EXODUS)
+        add_executable(make_mismip_observation_series make_mismip_observation_series.cpp)
+        target_link_libraries(make_mismip_observation_series PRIVATE albanyLib)
+        add_test(NAME ${testNameRoot}_MISMIP_Observation_Series_Setup
+                 COMMAND make_mismip_observation_series ../AsciiMeshes/MISMIP_coarse/mismip_2d.exo
+                                                        ../AsciiMeshes/MISMIP_coarse/thickness.ascii)
+        set_tests_properties(${testNameRoot}_MISMIP_Observation_Series_Setup
+                             PROPERTIES LABELS "LandIce" FIXTURES_SETUP MismipObservationSeries)
+
+        configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_mismip_transient_opt_mu_tempus_sum_over_times_series.yaml
+                        ${CMAKE_CURRENT_BINARY_DIR}/input_mismip_transient_opt_mu_tempus_sum_over_times_series.yaml)
+        set (testName ${testNameRoot}_MISMIP_TransientOpt_Mu_Tempus_SumOverTimes_Series)
+        add_test(${testName} ${AlbanyAnalysis.exe} input_mismip_transient_opt_mu_tempus_sum_over_times_series.yaml)
+        set_tests_properties(${testName}  PROPERTIES LABELS "LandIce;Transient;Analysis;Tempus;SumOverTimes;Scalar"
+                             FIXTURES_REQUIRED "MismipCoarseMeshSetup2d;MismipObservationSeries")
+      endif()
     endif()
   else()
     set (testName ${testNameRoot}_MISMIP_Transient_Impl)
