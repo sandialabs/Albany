@@ -243,6 +243,33 @@ IF(NOT Kokkos_ENABLE_CUDA)
     set_tests_properties(${testName}  PROPERTIES LABELS "LandIce;Forward;Implcit" FIXTURES_REQUIRED MismipMeshSetup2d)
   endif()
 
+  # Dirichlet data that changes in time: the x velocity on the ice divide of the test above grows
+  # piecewise linearly. The reference test prescribes it with a 'Time Dependent SDBC'. The other
+  # reads it from a time series in an Exodus file, as a time-dependent input field prescribed as a
+  # Dirichlet field (SDirichletField); the file is written by make_mismip_dirichlet_series, from the
+  # nodes of the mesh. The two tests must give the same response.
+  set (testName ${testNameRoot}_MISMIP_Transient_Impl_Dirichlet_TimeDep)
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_mismip_transient_dirichlet_timedep.yaml
+                  ${CMAKE_CURRENT_BINARY_DIR}/input_mismip_transient_dirichlet_timedep.yaml)
+  add_test(${testName} ${Albany.exe} input_mismip_transient_dirichlet_timedep.yaml)
+  set_tests_properties(${testName}  PROPERTIES LABELS "LandIce;Forward;Implcit" FIXTURES_REQUIRED MismipMeshSetup2d)
+
+  if (ALBANY_EXODUS)
+    add_executable(make_mismip_dirichlet_series make_mismip_dirichlet_series.cpp)
+    target_link_libraries(make_mismip_dirichlet_series PRIVATE albanyLib)
+    add_test(NAME ${testNameRoot}_MISMIP_Dirichlet_Series_Setup
+             COMMAND make_mismip_dirichlet_series ../AsciiMeshes/MISMIP/mismip_2d.exo 1)
+    set_tests_properties(${testNameRoot}_MISMIP_Dirichlet_Series_Setup
+                         PROPERTIES LABELS "LandIce" FIXTURES_SETUP MismipDirichletSeries)
+
+    set (testName ${testNameRoot}_MISMIP_Transient_Impl_Dirichlet_Series)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_mismip_transient_dirichlet_series.yaml
+                    ${CMAKE_CURRENT_BINARY_DIR}/input_mismip_transient_dirichlet_series.yaml)
+    add_test(${testName} ${Albany.exe} input_mismip_transient_dirichlet_series.yaml)
+    set_tests_properties(${testName}  PROPERTIES LABELS "LandIce;Forward;Implcit"
+                         FIXTURES_REQUIRED "MismipMeshSetup2d;MismipDirichletSeries")
+  endif()
+
   set (testName ${testNameRoot}_MISMIP_Transient_2d_Impl)
   configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_mismip_transient_2d.yaml
                   ${CMAKE_CURRENT_BINARY_DIR}/input_mismip_transient_2d.yaml)
