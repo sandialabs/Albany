@@ -42,9 +42,17 @@ preEvaluate(typename Traits::EvalData dirichlet_workset)
   Teuchos::RCP<Teuchos::FancyOStream> out = Teuchos::VerboseObjectBase::getDefaultOStream();
   *out << "SDirichletField preEvaluate " << PHX::print<EvalT>() << "\n";
 #endif
-  // A nonconst view marks the host data as modified, so the values are synced to device
-  Teuchos::RCP<Thyra_Vector> x = Teuchos::rcp_const_cast<Thyra_Vector>(dirichlet_workset.x);
-  Teuchos::ArrayRCP<ST> x_view = Albany::getNonconstLocalData(x);
+  // The Dirichlet values are written into x in place. A nonconst view marks the host data as
+  // modified, so the values are synced to device. x may be a vector that Thyra holds as
+  // const-only, e.g., a column of a const multivector (the state of Tempus' combined forward
+  // sensitivities), which Thyra won't give as nonconst: cast away the const on the Tpetra vector.
+  Teuchos::ArrayRCP<ST> x_view;
+  const auto x_tpetra = Albany::getConstTpetraVector(dirichlet_workset.x,false);
+  if (Teuchos::nonnull(x_tpetra)) {
+    x_view = Teuchos::rcp_const_cast<Tpetra_Vector>(x_tpetra)->get1dViewNonConst();
+  } else {
+    x_view = Albany::getNonconstLocalData(Teuchos::rcp_const_cast<Thyra_Vector>(dirichlet_workset.x));
+  }
 
   const auto& p_dof_mgr = dirichlet_workset.disc->getDOFManager(this->field_name);
   const auto& sol_dof_mgr   = dirichlet_workset.disc->getDOFManager();
