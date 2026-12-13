@@ -1328,13 +1328,16 @@ constructVelocityEvaluators (PHX::FieldManager<PHAL::AlbanyTraits>& fm0,
     p->set<std::string>("Effective Strain Rate QP Variable Name", effective_strain_rate_name);
   }
 
-  // The st of T for viscosity is complicated: you need to get the st of the T used (temp or corrected temp),
-  // and consider that you do Nodes->Cell interp, which introduces MeshScalar type in the result.
+  // The st of T for viscosity is the st of the T used (temp or corrected temp), except in one case.
+  // With a P0 temperature, if T is available neither in cells nor at nodes (only at quad points),
+  // the cell values are a CellAverage, which divides by w_measure, hence polluting the output ST
+  // with MeshScalarT. The other ways to get T keep its st: a cell field is used as is, the cell
+  // values of a nodal field are its values at the barycenter, and the values at quad points are
+  // either loaded or interpolated from the nodes.
   FST temp_st = get_scalar_type(visc_temp_name);
-  if (!is_available<EvalT>(fm0,visc_temp_name,FL::Node,dl)) {
-    // Temperature is not available at nodes (for some reason). We'll have to
-    // do P0 interpolation as a CellAverage, which divides by w_measure, hence
-    // polluting the output ST with MeshScalarT.
+  if (viscosity_use_p0_temperature &&
+      !is_available<EvalT>(fm0,visc_temp_name,FL::Cell,dl) &&
+      !is_available<EvalT>(fm0,visc_temp_name,FL::Node,dl)) {
     temp_st |= FST::MeshScalar;
   }
   ev = createEvaluatorWithTwoScalarTypes<ViscosityFO,EvalT>(p,dl,FST::Scalar,temp_st);
