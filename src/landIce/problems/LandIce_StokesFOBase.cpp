@@ -647,6 +647,9 @@ void StokesFOBase::setFieldsProperties ()
   setSingleFieldProperties(body_force_name,                   FRT::Vector);
   setSingleFieldProperties(flow_factor_name,                  FRT::Scalar, viscosity_use_corrected_temperature ? FST::MeshScalar : FST::Real);
   setSingleFieldProperties(flux_divergence_name,              FRT::Scalar, FST::Scalar);
+  // The viscosity (and the stiffening regularization of the surface velocity mismatch) use the
+  // stiffening factor as a ParamScalar, also when it is a plain input field, not a parameter
+  setSingleFieldProperties(stiffening_factor_log_name,        FRT::Scalar, FST::ParamScalar);
 
   setSingleFieldProperties(Albany::coord_vec_name,            FRT::Vector, FST::MeshScalar);
 }
