@@ -141,7 +141,7 @@ void LandIce::L2ProjectedBoundaryLaplacianResidualBase<EvalT, Traits, FieldScala
   // because a Tetrahedron might share a node with a basal side without sharing the side,
   // which would cause the residual to not being overwritten at those nodes.
   Kokkos::parallel_for(this->getName()+"_init",
-                       Kokkos::RangePolicy<PHX::Device::execution_space>(0,workset.numCells),
+                       Kokkos::RangePolicy<PHX::ExecutionSpace>(0,workset.numCells),
                        KOKKOS_LAMBDA(const int cell) {
     for (int inode=0; inode<numNodes; ++inode)
       res(cell,inode) = solution(cell,inode);
@@ -154,7 +154,7 @@ void LandIce::L2ProjectedBoundaryLaplacianResidualBase<EvalT, Traits, FieldScala
     const auto side_pos    = sideSet.side_pos.view_device();
 
     Kokkos::parallel_for(this->getName(),
-                         Kokkos::RangePolicy<PHX::Device::execution_space>(0,sideSet.size),
+                         Kokkos::RangePolicy<PHX::ExecutionSpace>(0,sideSet.size),
                          KOKKOS_LAMBDA(const int sideSet_idx) {
       // Get the local data of side and cell
       const int cell = ws_elem_idx(sideSet_idx);

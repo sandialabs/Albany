@@ -28,7 +28,7 @@ namespace Source_Functions {
 const double pi = 3.1415926535897932385;
 
 // Policy over <Cell,QuadPoint> used by the source kernels
-using SourceExecSpace = PHX::Device::execution_space;
+using SourceExecSpace = PHX::ExecutionSpace;
 using SourcePolicy    = Kokkos::MDRangePolicy<SourceExecSpace, Kokkos::Rank<2>>;
 
 inline SourcePolicy source_policy (const int numCells, const int numQPs) {

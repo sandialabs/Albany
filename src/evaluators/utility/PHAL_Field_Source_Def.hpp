@@ -179,7 +179,7 @@ namespace PHAL
                 m_coeffs = Sacado::createDynRankView(source.get_view(), "Gaussian coefficients", 2);
             const auto coeffs = m_coeffs;
             Kokkos::parallel_for("Gaussian Source: coefficients",
-                                 Kokkos::RangePolicy<PHX::Device::execution_space>(0, 1),
+                                 Kokkos::RangePolicy<PHX::ExecutionSpace>(0, 1),
                                  KOKKOS_LAMBDA(const int) {
                 const ScalarT amp = amplitude(0);
                 const ScalarT rad = radius(0);
@@ -194,7 +194,7 @@ namespace PHAL
             });
 
             Kokkos::parallel_for("Gaussian Source",
-                                 Kokkos::MDRangePolicy<PHX::Device::execution_space, Kokkos::Rank<2>>({0, 0}, {numCells, numQPs}),
+                                 Kokkos::MDRangePolicy<PHX::ExecutionSpace, Kokkos::Rank<2>>({0, 0}, {numCells, numQPs}),
                                  KOKKOS_LAMBDA(const int cell, const int qp) {
                 // NOTE: no runtime-indexed local array (it may end up in scratch memory on GPUs)
                 auto cc = [&](const int i) -> double { return i == 0 ? c0 : (i == 1 ? c1 : c2); };

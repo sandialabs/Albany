@@ -45,7 +45,7 @@ postRegistrationSetup(typename Traits::SetupData /* d */,
 template<typename EvalT, typename Traits, typename InputType, typename OutputType>
 void ConvertFieldType<EvalT, Traits, InputType, OutputType>::
 evaluateFields(typename Traits::EvalData /* workset */) {
-  using ExecutionSpace = PHX::Device::execution_space;
+  using ExecutionSpace = PHX::ExecutionSpace;
   using Policy2 = Kokkos::MDRangePolicy<ExecutionSpace, Kokkos::Rank<2>>;
   using Policy3 = Kokkos::MDRangePolicy<ExecutionSpace, Kokkos::Rank<3>>;
   using Policy4 = Kokkos::MDRangePolicy<ExecutionSpace, Kokkos::Rank<4>>;

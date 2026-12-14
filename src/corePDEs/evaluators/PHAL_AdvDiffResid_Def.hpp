@@ -108,7 +108,7 @@ template<typename EvalT, typename Traits>
 void AdvDiffResid<EvalT, Traits>::
 evaluateFields(typename Traits::EvalData workset)
 {
-  using ExecutionSpace = PHX::Device::execution_space;
+  using ExecutionSpace = PHX::ExecutionSpace;
   using Policy = Kokkos::MDRangePolicy<ExecutionSpace, Kokkos::Rank<3>>;
 
   // Copy all the data needed in the kernel to local variables, so it can be captured by value

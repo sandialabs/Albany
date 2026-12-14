@@ -124,7 +124,7 @@ evaluateFields(typename Traits::EvalData workset)
 
   FST::integrate(TResidual.get_view(), flux, wGradBF.get_view(), false); // "false" overwrites
 
-  using ExecutionSpace = PHX::Device::execution_space;
+  using ExecutionSpace = PHX::ExecutionSpace;
   using Policy = Kokkos::MDRangePolicy<ExecutionSpace, Kokkos::Rank<2>>;
   const int numCells = workset.numCells;
   const int nqp = numQPs;
