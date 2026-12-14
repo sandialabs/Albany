@@ -97,8 +97,11 @@ The interpolation modes, with t_k ≤ t < t_k+1:
 - A single (not decomposed) Exodus file, with the same nodes as the mesh where the field
   lives: same number of nodes, same node ids, and the same coordinates for each id.
   Albany checks this when it reads the file, and stops if they don't match (the remap of a
-  field from another mesh is not available yet). A file written by Albany on the same mesh
-  has the right ids.
+  field from another mesh is not available yet). For STK meshes, a file written by Albany on
+  the same mesh has the right ids.
+- For Omega_h meshes, the node ids are the vertex globals plus 1. For box meshes
+  (`Mesh Creation Method: Box2D`), Omega_h numbers the vertices before distributing the mesh,
+  so the ids don't depend on the number of ranks.
 - For a side mesh of an extruded mesh:
   - `Method: Extruded`: `basalside` and `upperside` are both the basal mesh, so the file
     has the basal nodes and ids.
@@ -110,8 +113,9 @@ The interpolation modes, with t_k ≤ t < t_k+1:
 - Scalar fields are the variable `Database Field Name`. The components of vector fields
   (`Vector Dim`) are named `name_x`, `name_y`, `name_z`, or `name_1`, `name_2`, ... or
   `name_01`, `name_02`, ... (names compared ignoring case).
-- The times must increase. Rank 0 reads one snapshot at a time, when needed, and keeps
-  the last two.
+- The times must increase. All the snapshots are read at setup (rank 0 reads them, and each
+  rank keeps the values of its nodes), so the memory used grows with the number of
+  snapshots. The two snapshots around the current time are also kept on the mesh nodes.
 
 Examples (in `tests/landIce/FO_Test`):
 
@@ -129,8 +133,10 @@ with the functions in `src/disc/Albany_ExodusNodalIO.hpp`.
 
 ## Limitations
 
-- Time series need Albany built with the Exodus library (SEACASExodus in Trilinos), and an
-  STK mesh. Omega_h meshes support fields from expressions in `t`, but not time series yet.
+- Time series need Albany built with the Exodus library (SEACASExodus in Trilinos). They work
+  on STK meshes, and on Omega_h meshes without mesh adaptation: the stored snapshots are not
+  remapped onto an adapted mesh yet, so a time series with `Mesh Adaptivity` on is an error.
+  Fields from expressions in `t` are computed on the current mesh, also after an adaptation.
 - Only nodal fields (`Node Scalar`, `Node Vector`). Layered fields and quadrature-point
   fields are not supported.
 - Fields that are used only when the mesh is built cannot change in time: the thickness

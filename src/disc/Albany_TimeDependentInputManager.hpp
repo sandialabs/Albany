@@ -71,8 +71,9 @@ public:
     std::string mesh_file_name;
     std::string no_mesh_file_reason = "the mesh was not read from an Exodus file";
 
-    // Whether this mesh type can hold time series read from files
+    // Whether this mesh can hold time series read from files, and if not, why (for the error)
     bool supports_time_series = false;
+    std::string no_time_series_reason = "time series are not supported on this mesh type yet";
   };
 
   explicit TimeDependentInputManager (const MeshAccess& mesh_access);

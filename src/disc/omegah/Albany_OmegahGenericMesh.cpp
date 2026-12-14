@@ -998,7 +998,21 @@ addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
       setInputFieldOnMesh (name, 0, values);
     };
     access.comm = comm;
-    access.supports_time_series = false;
+
+    // The snapshots of a time series are scattered once onto the owned vertices of the mesh
+    // (with the identity remapper): they would have to be remapped after each adaptation.
+    // NOTE: for an extruded mesh, m_params is the basal mesh's sublist, which holds its
+    //       'Mesh Adaptivity' (see getAdaptParams in Albany_DiscretizationUtils).
+    bool adaptive = false;
+    if (m_params->isSublist("Mesh Adaptivity")) {
+      const auto& adapt_params = m_params->sublist("Mesh Adaptivity");
+      adaptive = adapt_params.isType<std::string>("Type") and
+                 adapt_params.get<std::string>("Type")!="None";
+    }
+    access.supports_time_series = not adaptive;
+    access.no_time_series_reason =
+        "mesh adaptation is on ('Mesh Adaptivity' with a 'Type' other than 'None'),\n"
+        "  and remapping the stored snapshots onto the adapted mesh is not supported yet.";
     m_td_inputs = Teuchos::rcp(new TimeDependentInputManager(access));
   }
 
