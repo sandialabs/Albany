@@ -101,7 +101,7 @@ The interpolation modes, with t_k ≤ t < t_k+1:
   the same mesh has the right ids.
 - For Omega_h meshes, the node ids are the vertex globals plus 1. For box meshes
   (`Mesh Creation Method: Box2D`), Omega_h numbers the vertices before distributing the mesh,
-  so the ids don't depend on the number of ranks.
+  so the ids don't depend on the number of ranks (see `make_box_forcing_series.cpp`).
 - For a side mesh of an extruded mesh:
   - `Method: Extruded`: `basalside` and `upperside` are both the basal mesh, so the file
     has the basal nodes and ids.
@@ -126,10 +126,14 @@ Examples (in `tests/landIce/FO_Test`):
   transient calibration, with `Exact`.
 - `input_mismip_transient_dirichlet_series.yaml`: Dirichlet data, on the 3d nodes of an
   extruded mesh (`SDBC on NS ... prescribe Field: dirichlet_velocity_x`).
+- `input_fo_box_transient_omegah_forcing_series.yaml`: a forcing on an Omega_h basal mesh,
+  which must give the same response as the same forcing given as an expression in `t`
+  (`input_fo_box_transient_omegah_forcing_expr.yaml`).
 
 The files are written by `make_mismip_forcing_series.cpp`,
-`make_mismip_observation_series.cpp` and `make_mismip_dirichlet_series.cpp` (test fixtures),
-with the functions in `src/disc/Albany_ExodusNodalIO.hpp`.
+`make_mismip_observation_series.cpp`, `make_mismip_dirichlet_series.cpp` and
+`make_box_forcing_series.cpp` (test fixtures), with the functions in
+`src/disc/Albany_ExodusNodalIO.hpp`.
 
 ## Limitations
 
