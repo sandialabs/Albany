@@ -98,6 +98,33 @@ if (ALBANY_OMEGAH)
   set_tests_properties(${testName}  PROPERTIES
     LABELS "LandIce;Forward;Omega_h")
 
+  # The same box problem, with a thickness forcing that changes linearly in time: an expression
+  # in t, and a time series in an Exodus file sampled from it, at times other than the time
+  # steps. Linear interpolation is exact for this forcing, so the two tests must give the same
+  # response. The file is written on the vertices of the basal mesh by make_box_forcing_series.
+  set (testName ${testNameRoot}_Box_Transient_Omega_h_Forcing_Expr)
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_fo_box_transient_omegah_forcing_expr.yaml
+                 ${CMAKE_CURRENT_BINARY_DIR}/input_fo_box_transient_omegah_forcing_expr.yaml)
+  add_test(${testName} ${Albany.exe} input_fo_box_transient_omegah_forcing_expr.yaml)
+  set_tests_properties(${testName}  PROPERTIES
+    LABELS "LandIce;Forward;Omega_h")
+
+  if (ALBANY_EXODUS)
+    add_executable(make_box_forcing_series make_box_forcing_series.cpp)
+    target_link_libraries(make_box_forcing_series PRIVATE albanyLib)
+    add_test(NAME ${testNameRoot}_Box_Forcing_Series_Setup
+             COMMAND make_box_forcing_series 2 2 40.0 40.0)
+    set_tests_properties(${testNameRoot}_Box_Forcing_Series_Setup
+                         PROPERTIES LABELS "LandIce;Omega_h" FIXTURES_SETUP BoxForcingSeries)
+
+    set (testName ${testNameRoot}_Box_Transient_Omega_h_Forcing_Series)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_fo_box_transient_omegah_forcing_series.yaml
+                   ${CMAKE_CURRENT_BINARY_DIR}/input_fo_box_transient_omegah_forcing_series.yaml)
+    add_test(${testName} ${Albany.exe} input_fo_box_transient_omegah_forcing_series.yaml)
+    set_tests_properties(${testName}  PROPERTIES
+      LABELS "LandIce;Forward;Omega_h" FIXTURES_REQUIRED BoxForcingSeries)
+  endif()
+
   # Same box problem with 5 layers and refinement adaptation (max edge length 0.45).
   set (testName ${testNameRoot}_Box_Transient_Omega_h_Refine_5Layers_MaxLen0.45)
   configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_fo_box_transient_omegah_refine_5layers_maxLen0.45.yaml
