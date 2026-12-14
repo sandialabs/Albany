@@ -266,6 +266,17 @@ ELSE()
   SET(ALBANY_STK_EXPR_EVAL FALSE)
 ENDIF()
 
+#set optional dependency on STKSearch, for the interpolation weights between meshes
+#(RemapBuilder: remapping input fields onto adapted meshes, or from the mesh of a file)
+LIST(FIND Trilinos_PACKAGE_LIST STKSearch STKSearch_List_ID)
+IF (STKSearch_List_ID GREATER -1)
+  MESSAGE("-- Looking for STKSearch ...                     Found.")
+  SET(ALBANY_STK_SEARCH TRUE)
+ELSE()
+  MESSAGE("-- Looking for STKSearch ...                 NOT Found.")
+  SET(ALBANY_STK_SEARCH FALSE)
+ENDIF()
+
 # set optional dependency on Zoltan, for partitioning
 # MESSAGE("-- Looking for Zoltan:")
 LIST(FIND Trilinos_PACKAGE_LIST Zoltan Zoltan_List_ID)

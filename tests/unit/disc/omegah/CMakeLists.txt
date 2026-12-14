@@ -37,3 +37,10 @@ create_unit_test (NAME    OmegahGhost
                   PREFIX  ${testNameRoot}
                   SOURCES OmegahGhost.cpp
                   LABELS  Omega_h)
+
+if (ALBANY_STK_SEARCH)
+  create_unit_test (NAME    OmegahRemapGeometry
+                    PREFIX  ${testNameRoot}
+                    SOURCES OmegahRemapGeometry.cpp
+                    LABELS  Omega_h)
+endif()

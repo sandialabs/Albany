@@ -10,6 +10,13 @@ if (ALBANY_EXODUS)
                     SOURCES ExodusTimeSeriesReader.cpp)
 endif()
 
+# Interpolation weights between distributed simplex meshes (RemapBuilder), and their remapper
+if (ALBANY_STK_SEARCH)
+  create_unit_test (NAME    RemapBuilder
+                    PREFIX  ${testNameRoot}
+                    SOURCES RemapBuilder.cpp)
+endif()
+
 add_subdirectory(extruded)
 add_subdirectory(stk)
 if (ENABLE_OMEGAH)
