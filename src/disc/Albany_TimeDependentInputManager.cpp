@@ -182,8 +182,8 @@ TimeDependentInputManager::
 createSeriesField (const std::string& name, const Teuchos::ParameterList& fparams)
 {
   TEUCHOS_TEST_FOR_EXCEPTION (not m_mesh_access.supports_time_series, std::logic_error,
-      "Error! Field '" << name << "' has a 'Time Series', but time series of input fields\n"
-      "  are not supported yet on this mesh type (only STK meshes support them for now).\n");
+      "Error! Field '" << name << "' has a 'Time Series', but this mesh can't use time series\n"
+      "  of input fields: " << m_mesh_access.no_time_series_reason << "\n");
 #ifndef ALBANY_EXODUS
   (void) fparams;
   TEUCHOS_TEST_FOR_EXCEPTION (true, std::logic_error,
