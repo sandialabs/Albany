@@ -70,6 +70,7 @@ cmake -Wno-dev                                                    \
   -D Trilinos_ENABLE_STKExprEval:BOOL=ON                          \
   -D Trilinos_ENABLE_STKIO:BOOL=ON                                \
   -D Trilinos_ENABLE_STKMesh:BOOL=ON                              \
+  -D Trilinos_ENABLE_STKSearch:BOOL=ON                            \
   -D Trilinos_ENABLE_STKTopology:BOOL=ON                          \
   -D Trilinos_ENABLE_Stratimikos:BOOL=ON                          \
   -D Trilinos_ENABLE_Teko:BOOL=ON                                 \
