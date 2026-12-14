@@ -413,7 +413,7 @@ evaluateNeumannContribution(typename Traits::EvalData workset)
     }
   }
 
-  using ExecSpace = PHX::Device::execution_space;
+  using ExecSpace = PHX::ExecutionSpace;
   using Policy3 = Kokkos::MDRangePolicy<ExecSpace, Kokkos::Rank<3>>;
   const int nNodes = numNodes;
   const int nDims  = cellDims;
@@ -636,7 +636,7 @@ calc_traction_components(Kokkos::DynRankView<ScalarT, PHX::Device> & qp_data_ret
   const ScalarT t1 = numDOFsSet>1 ? dudx[1] : ScalarT(0.0);
   const ScalarT t2 = numDOFsSet>2 ? dudx[2] : ScalarT(0.0);
   const auto qp_data = qp_data_returned;
-  using Policy3 = Kokkos::MDRangePolicy<PHX::Device::execution_space, Kokkos::Rank<3>>;
+  using Policy3 = Kokkos::MDRangePolicy<PHX::ExecutionSpace, Kokkos::Rank<3>>;
   Kokkos::parallel_for("Neumann: traction", Policy3({0,0,0},{numCells_,numPoints,numDOFsSet}),
                        KOKKOS_LAMBDA(const int cell, const int pt, const int dim) {
     if (dim==0)      qp_data(cell, pt, dim) = -t0;
@@ -676,7 +676,7 @@ calc_gradu_dotn_const(Kokkos::DynRankView<ScalarT, PHX::Device> & qp_data_return
     const ScalarT g1 = cellDims>1 ? dudx[1] : ScalarT(0.0);
     const ScalarT g2 = cellDims>2 ? dudx[2] : ScalarT(0.0);
     const auto gT = grad_T;
-    using Policy3 = Kokkos::MDRangePolicy<PHX::Device::execution_space, Kokkos::Rank<3>>;
+    using Policy3 = Kokkos::MDRangePolicy<PHX::ExecutionSpace, Kokkos::Rank<3>>;
     Kokkos::parallel_for("Neumann: grad_T", Policy3({0,0,0},{numCells_,numPoints,cellDims}),
                          KOKKOS_LAMBDA(const int side, const int pt, const int dim) {
       if (dim==0)      gT(side, pt, dim) = g0;
@@ -698,7 +698,7 @@ calc_gradu_dotn_const(Kokkos::DynRankView<ScalarT, PHX::Device> & qp_data_return
   IFST::dotMultiplyDataData(gradT_dot_n, grad_T, side_normals);
   {
     const auto qp_data = qp_data_returned;
-    using Policy3 = Kokkos::MDRangePolicy<PHX::Device::execution_space, Kokkos::Rank<3>>;
+    using Policy3 = Kokkos::MDRangePolicy<PHX::ExecutionSpace, Kokkos::Rank<3>>;
     Kokkos::parallel_for("Neumann: gradu dotn const", Policy3({0,0,0},{numCells_,numPoints,numDOFsSet}),
                          KOKKOS_LAMBDA(const int side, const int pt, const int dim) {
       qp_data(side, pt, dim) = -gradT_dot_n(side, pt);
@@ -719,7 +719,7 @@ calc_dudn_const(Kokkos::DynRankView<ScalarT, PHX::Device> & qp_data_returned,
   // User directly specified dTdn, just use it
   const ScalarT value = -const_val * scale;
   const auto qp_data = qp_data_returned;
-  using Policy3 = Kokkos::MDRangePolicy<PHX::Device::execution_space, Kokkos::Rank<3>>;
+  using Policy3 = Kokkos::MDRangePolicy<PHX::ExecutionSpace, Kokkos::Rank<3>>;
   Kokkos::parallel_for("Neumann: dudn const", Policy3({0,0,0},{numCells_,numPoints,numDOFsSet}),
                        KOKKOS_LAMBDA(const int side, const int pt, const int dim) {
     qp_data(side, pt, dim) = value;
@@ -739,7 +739,7 @@ calc_dudn_robin(Kokkos::DynRankView<ScalarT, PHX::Device> & qp_data_returned,
 
   const auto qp_data = qp_data_returned;
   const auto dofs = dof_side;
-  using Policy3 = Kokkos::MDRangePolicy<PHX::Device::execution_space, Kokkos::Rank<3>>;
+  using Policy3 = Kokkos::MDRangePolicy<PHX::ExecutionSpace, Kokkos::Rank<3>>;
   Kokkos::parallel_for("Neumann: robin", Policy3({0,0,0},{numCells_,numPoints,numDOFsSet}),
                        KOKKOS_LAMBDA(const int side, const int pt, const int dim) {
     qp_data(side, pt, dim) = coeff*(dofs(side,pt,dim) - dof_value);
@@ -760,7 +760,7 @@ calc_dudn_radiate(Kokkos::DynRankView<ScalarT, PHX::Device> & qp_data_returned,
 
   const auto qp_data = qp_data_returned;
   const auto dofs = dof_side;
-  using Policy3 = Kokkos::MDRangePolicy<PHX::Device::execution_space, Kokkos::Rank<3>>;
+  using Policy3 = Kokkos::MDRangePolicy<PHX::ExecutionSpace, Kokkos::Rank<3>>;
   Kokkos::parallel_for("Neumann: radiate", Policy3({0,0,0},{numCells_,numPoints,numDOFsSet}),
                        KOKKOS_LAMBDA(const int cell, const int pt, const int dim) {
     qp_data(cell, pt, dim) = coeff*(dofs(cell,pt,dim)*dofs(cell,pt,dim)*dofs(cell,pt,dim)*dofs(cell,pt,dim) - dof_value4);
@@ -791,7 +791,7 @@ calc_press(Kokkos::DynRankView<ScalarT, PHX::Device> & qp_data_returned,
   const ScalarT value = const_val;
   const auto qp_data = qp_data_returned;
   const auto normals = side_normals;
-  using Policy3 = Kokkos::MDRangePolicy<PHX::Device::execution_space, Kokkos::Rank<3>>;
+  using Policy3 = Kokkos::MDRangePolicy<PHX::ExecutionSpace, Kokkos::Rank<3>>;
   Kokkos::parallel_for("Neumann: press", Policy3({0,0,0},{numCells_,numPoints,numDOFsSet}),
                        KOKKOS_LAMBDA(const int cell, const int pt, const int dim) {
     qp_data(cell, pt, dim) = value * normals(cell, pt, dim);
@@ -829,7 +829,7 @@ calc_closed_form(       Kokkos::DynRankView<ScalarT, PHX::Device>    & qp_data_r
   const int pDims = physPointsSide.extent_int(2);
   const auto qp_data = qp_data_returned;
   const auto pps = physPointsSide;
-  using Policy2 = Kokkos::MDRangePolicy<PHX::Device::execution_space, Kokkos::Rank<2>>;
+  using Policy2 = Kokkos::MDRangePolicy<PHX::ExecutionSpace, Kokkos::Rank<2>>;
   Kokkos::parallel_for("Neumann: closed form", Policy2({0,0},{numCells_,numPoints}),
                        KOKKOS_LAMBDA(const int cell, const int pt) {
     MeshScalarT x = pDims>0 ? MeshScalarT(pps( cell, pt, 0)) : MeshScalarT(0.0);

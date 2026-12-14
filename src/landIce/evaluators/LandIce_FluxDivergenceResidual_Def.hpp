@@ -130,7 +130,7 @@ void LandIce::LayeredFluxDivergenceResidual<EvalT, Traits, ThicknessScalarT>::ev
   const double c0 = c_bot, c1 = c_top;
 
   Kokkos::parallel_for(this->getName(),
-                       Kokkos::RangePolicy<PHX::Device::execution_space>(0,workset.numCells),
+                       Kokkos::RangePolicy<PHX::ExecutionSpace>(0,workset.numCells),
                        KOKKOS_LAMBDA(const int cell) {
     const LO elem_LID = elem_lids(cell);
     const int ilayer = layerOrd ? elem_LID / numHorizEntities : elem_LID % numLayers;

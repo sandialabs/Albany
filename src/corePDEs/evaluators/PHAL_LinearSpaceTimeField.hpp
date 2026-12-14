@@ -48,7 +48,7 @@ public:
   void evaluateFields (typename Traits::EvalData d);
 
 private:
-  using RangePolicy = Kokkos::RangePolicy<PHX::Device::execution_space>;
+  using RangePolicy = Kokkos::RangePolicy<PHX::ExecutionSpace>;
 
   // Input:
   PHX::MDField<const MeshScalarT,Cell,QuadPoint,Dim> coordVec;

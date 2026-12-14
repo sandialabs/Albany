@@ -127,7 +127,7 @@ public:
 
 protected:
 
-  using ExecutionSpace = PHX::Device::execution_space;
+  using ExecutionSpace = PHX::ExecutionSpace;
   using RangePolicy = Kokkos::RangePolicy<ExecutionSpace>;
 
   // Build (once) the device views with the side offsets used in evaluateFields

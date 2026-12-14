@@ -64,7 +64,7 @@ evaluateFields (typename Traits::EvalData workset)
   const int numSideNodes = solution.extent(1);
 
   Kokkos::parallel_for(this->getName(),
-                       Kokkos::RangePolicy<PHX::Device::execution_space>(0,sideSet.size),
+                       Kokkos::RangePolicy<PHX::ExecutionSpace>(0,sideSet.size),
                        KOKKOS_CLASS_LAMBDA(const int iside) {
     const int cell = ws_elem_idx(iside);
     const int pos  = side_pos(iside);
