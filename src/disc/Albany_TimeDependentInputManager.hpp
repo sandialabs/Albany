@@ -35,7 +35,10 @@ class ExodusFileNodes;
  *  - it has 'Time Dependent: true', 'Field Origin: File' and a 'Field Expression', which can use
  *    the time 't' (e.g., ['a=2', 'x+a*sin(t)']);
  *  - or it has a 'Time Series' sublist: the field is read from the time steps of an Exodus
- *    file on the same mesh, and interpolated in time (see TimeSeriesField and TimeAxis).
+ *    file, and interpolated in time (see TimeSeriesField and TimeAxis). The file is on the
+ *    simulation mesh ('Source Mesh: Same'), or on a mesh of triangles of its own ('Source Mesh:
+ *    File'), from which the snapshots are remapped onto the mesh nodes (P1 interpolation,
+ *    see RemapBuilder; the fields of a file share its remapper).
  * The static load of the mesh skips these fields: they get their values at the first update.
  *
  * The manager writes the new values in the mesh fields (nodal fields, through MeshAccess), and
@@ -74,6 +77,10 @@ public:
     // Whether this mesh can hold time series read from files, and if not, why (for the error)
     bool supports_time_series = false;
     std::string no_time_series_reason = "time series are not supported on this mesh type yet";
+
+    // The dimension of the mesh. 'Source Mesh: File' remaps from triangles in x and y, so
+    // it needs a 2d mesh.
+    int mesh_dim = 0;
   };
 
   explicit TimeDependentInputManager (const MeshAccess& mesh_access);
@@ -100,11 +107,18 @@ public:
   // The time of the last update (empty: no update yet)
   const std::optional<double>& lastTime () const { return m_last_time; }
 
-  // Map the stored snapshots of the time series onto the current mesh nodes with R, instead of
-  // the identity: after the mesh changed (e.g., it was adapted), R maps from the nodes of the
-  // mesh as it was when the series were read (the reference mesh) to its current nodes.
-  // The fields in the mesh are not updated: call update. Collective.
-  void setSeriesRemapper (const Teuchos::RCP<const FieldRemapper>& R);
+  // Whether some time series are read on the simulation mesh ('Source Mesh: Same'): after the
+  // mesh changes, their snapshots are remapped from the mesh as it was when they were read
+  // (see meshChanged)
+  bool hasSeriesOnSimulationMesh () const;
+
+  // The mesh nodes changed (e.g., the mesh was adapted): map the stored snapshots of the time
+  // series onto the new nodes. The series read on the simulation mesh use R_reference, which
+  // maps from the nodes of the mesh as it was when they were read (the reference mesh) to the
+  // current nodes (it can be null if there are no such series). The series on a file's own
+  // mesh get new weights from that mesh. The fields in the mesh are not updated: call update.
+  // Collective.
+  void meshChanged (const Teuchos::RCP<const FieldRemapper>& R_reference);
 
   // Check that every time in times (model times) is a stored time of each time series field
   // with 'Interpolation: Exact' (e.g., the times of the responses of a transient calibration).
@@ -125,17 +139,35 @@ private:
     bool                             warned = false;  // about a time out of the stored range
     // The snapshots and weights of the values last stored in the mesh (none: not stored yet)
     std::optional<TimeAxis::Bracket> stored;
+    std::string                      file;
+    bool                             on_file_mesh = false;   // 'Source Mesh: File'
+    bool                             outside_error = false;  // 'Outside Policy: Error'
+  };
+
+  // A file read on its own mesh, and the remapper from its nodes to the mesh nodes
+  struct FileMesh {
+    Teuchos::RCP<const ExodusFileNodes> nodes;
+    Teuchos::RCP<const FieldRemapper>   remapper;
+    long long                           num_outside = 0;  // mesh nodes outside the file's mesh
   };
 
   // Build the time series of one 'Required Fields Info' entry
   SeriesField createSeriesField (const std::string& name, const Teuchos::ParameterList& field_params);
 
+  // Compute the remapper of a file mesh onto the current mesh nodes. Collective.
+  void buildFileMeshRemapper (const std::string& file, FileMesh& fm, const bool at_setup) const;
+
+  // With 'Outside Policy: Error', mesh nodes outside the file's mesh are an error
+  void checkOutside (const SeriesField& f) const;
+
   MeshAccess              m_mesh_access;
   std::vector<ExprField>  m_fields;
   std::vector<SeriesField> m_series;
 
-  // The nodes of each file read, matched with the mesh nodes (shared by the fields of a file)
+  // The nodes of each file read on the simulation mesh, matched with the mesh nodes, and the
+  // files read on their own mesh (shared by the fields of a file)
   std::map<std::string,Teuchos::RCP<const ExodusFileNodes>> m_files;
+  std::map<std::string,FileMesh> m_file_meshes;
 
   std::optional<double> m_last_time;
 

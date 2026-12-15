@@ -77,7 +77,9 @@ public:
   //  - from the reference mesh (the mesh as loaded, before any adaptation): the data on the
   //    reference mesh is interpolated at the vertices of the adapted mesh (P1 interpolation,
   //    with RemapBuilder). This is the default for inputs ('Field Usage: Input'), and the only
-  //    choice for time-dependent ones, whose stored snapshots are on the reference mesh;
+  //    choice for time-dependent ones, whose stored snapshots are on the reference mesh (or
+  //    on a file's own mesh, for the time series with 'Source Mesh: File': these are
+  //    remapped from that mesh instead);
   //  - or from the previous mesh, by Omega_h's transfer, as the other nodal fields. This is
   //    the default for 'Field Usage: Input-Output', since the run changes these fields.
   // 'Transfer On Adaptation' (Remap From Reference, Interpolate From Previous) in the field
@@ -91,9 +93,10 @@ public:
   void captureReference ();
 
   // After the mesh changed (adapted, re-ghosted, with its coordinates and tags reset): build the
-  // interpolation from the reference mesh to the current owned vertices, and set the fields
-  // remapped from the reference (the time-dependent ones at the time of their last update).
-  // Warns if the current mesh is much finer than the reference somewhere.
+  // interpolation from the reference mesh to the current owned vertices (if some fields take
+  // their data from it), and set the fields remapped from the reference (the time-dependent
+  // ones at the time of their last update). Warns if the current mesh is much finer than the
+  // reference somewhere.
   void remapFieldsFromReference ();
 
 protected:

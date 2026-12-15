@@ -1078,32 +1078,43 @@ remapFieldsFromReference ()
   out->setProcRankAndSize(m_comm->getRank(), m_comm->getSize());
   out->setOutputToRootOnly(0);
 
+  // The fields that take their data from the reference mesh: the static inputs, and the time
+  // series read on the simulation mesh. (Expressions are evaluated on the new nodes, and the time
+  // series read on a file's own mesh are remapped from that mesh.)
+  const bool uses_reference = not m_reference->static_fields.empty() or
+                              (Teuchos::nonnull(m_td_inputs) and m_td_inputs->hasSeriesOnSimulationMesh());
+
   // The interpolation weights of the current owned vertices in the reference mesh. A vertex
   // outside the reference mesh gets the values of the closest point of the mesh.
   const auto mpi_comm = getMpiCommFromTeuchosComm(m_comm);
-  const auto targets = omegahRemapTargets(*m_mesh);
-  const auto w = remap::buildP1Weights(m_reference->geometry,targets,remap::RemapOptions(),mpi_comm);
-  const auto nodes_vs = ownedNodesSpace();
-  auto R = Teuchos::rcp(new CrsFieldRemapper(m_reference->nodes_vs,nodes_vs,w.num_cols_per_row,
-                                             w.row_gids,w.col_gids,w.vals));
+  remap::RemapWeights w;
+  Teuchos::RCP<const FieldRemapper> R;
+  if (uses_reference) {
+    const auto targets = omegahRemapTargets(*m_mesh);
+    w = remap::buildP1Weights(m_reference->geometry,targets,remap::RemapOptions(),mpi_comm);
+    const auto nodes_vs = ownedNodesSpace();
+    R = Teuchos::rcp(new CrsFieldRemapper(m_reference->nodes_vs,nodes_vs,w.num_cols_per_row,
+                                          w.row_gids,w.col_gids,w.vals));
 
-  const auto counts = remap::countStatus(w,mpi_comm);
-  if (counts.outside>0) {
-    *out << "[OmegahGenericMesh] WARNING! " << counts.outside << " vertices of the adapted mesh are outside the\n"
-         << "  reference mesh: their input fields take the values of the closest point of the reference mesh.\n";
+    const auto counts = remap::countStatus(w,mpi_comm);
+    if (counts.outside>0) {
+      *out << "[OmegahGenericMesh] WARNING! " << counts.outside << " vertices of the adapted mesh are outside the\n"
+           << "  reference mesh: their input fields take the values of the closest point of the reference mesh.\n";
+    }
+
+    // Static fields: their values on the reference mesh, interpolated
+    for (const auto& [name, ref_values] : m_reference->static_fields) {
+      auto values = Thyra::createMembers(nodes_vs,ref_values->domain()->dim());
+      R->remap(*ref_values,*values);
+      setInputFieldOnMesh(name,0,values);
+    }
   }
 
-  // Static fields: their values on the reference mesh, interpolated
-  for (const auto& [name, ref_values] : m_reference->static_fields) {
-    auto values = Thyra::createMembers(nodes_vs,ref_values->domain()->dim());
-    R->remap(*ref_values,*values);
-    setInputFieldOnMesh(name,0,values);
-  }
-
-  // Time-dependent fields: from now on the time series interpolate their snapshots with R, and
-  // all the fields are evaluated again on the new nodes, at the time of their last update
+  // Time-dependent fields: from now on the time series interpolate their snapshots onto the new
+  // nodes (with R, or with new weights from a file's mesh), and all the fields are evaluated
+  // again on the new nodes, at the time of their last update
   if (Teuchos::nonnull(m_td_inputs)) {
-    m_td_inputs->setSeriesRemapper(R);
+    m_td_inputs->meshChanged(R);
     if (m_td_inputs->lastTime().has_value()) {
       m_td_inputs->update(*m_td_inputs->lastTime());
     }
@@ -1113,8 +1124,9 @@ remapFieldsFromReference ()
   // is finer. Compare the size of the reference element containing each vertex with the mean
   // length of the edges at the vertex.
   const auto& adapt_params = m_params->sublist("Mesh Adaptivity");
-  const bool warn = adapt_params.isType<bool>("Warn If Finer Than Reference")
-                  ? adapt_params.get<bool>("Warn If Finer Than Reference") : true;
+  const bool warn = uses_reference and
+                    (adapt_params.isType<bool>("Warn If Finer Than Reference")
+                     ? adapt_params.get<bool>("Warn If Finer Than Reference") : true);
   const double max_ratio_allowed = adapt_params.isType<double>("Finer Than Reference Ratio")
                                  ? adapt_params.get<double>("Finer Than Reference Ratio") : 2.0;
   if (warn) {
@@ -1207,9 +1219,12 @@ addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
       setInputFieldOnMesh (name, 0, values);
     };
     access.comm = comm;
+    access.mesh_dim = m_mesh->dim();
 
-    // The snapshots of a time series are scattered once onto the owned vertices of the mesh.
-    // After an adaptation, they are interpolated from this (reference) mesh, which needs STK search.
+    // The snapshots of a time series are scattered once onto the owned vertices of the mesh
+    // (or remapped from the file's own mesh, with 'Source Mesh: File'). After an adaptation,
+    // they are interpolated from this (reference) mesh (or from the file's mesh), which needs
+    // STK search.
 #ifdef ALBANY_STK_SEARCH
     access.supports_time_series = true;
 #else

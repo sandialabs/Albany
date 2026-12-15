@@ -19,9 +19,15 @@
 //    is interpolated in time and clamped past the record (and not stored again while clamped);
 //    'Field Origin: Mesh' without a 'File Name' needs a mesh read from one Exodus file; with
 //    'Interpolation: Exact', times that are not stored times are rejected by checkExactTimes
+//  - (with Exodus and STK search) a 'Time Series' with 'Source Mesh: File' is remapped from the
+//    file's own mesh: grids coarser and finer than the basal mesh give a field linear in x and y
+//    exactly, a renumbered copy of the basal mesh gives the same values as the basal mesh's own
+//    file, and basal nodes outside the file's mesh get the values of its closest point (or an
+//    error, with 'Outside Policy: Error')
 //  - (Omega_h basal mesh, with STK search) after an adaptation, the inputs are remapped from the
 //    reference mesh: 'Null Adapt' gives the same values, and after 'Refine Only' the fields linear
-//    in x and y (static, from expressions in t, and from a time series) are exact on the new nodes
+//    in x and y (static, from expressions in t, and from a time series on the basal mesh or on a
+//    grid of its own) are exact on the new nodes
 
 #include "Albany_config.h"
 #include "Albany_UnitTestSession.hpp"
@@ -40,15 +46,18 @@
 #include "Albany_OmegahGenericMesh.hpp"
 #endif
 
+#include <Teuchos_CommHelpers.hpp>
 #include <Teuchos_UnitTestHelpers.hpp>
 #include <Teuchos_LocalTestingHelpers.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -166,10 +175,16 @@ double smb_ex (const double x, const double y, const double t) {
   return (tc+1)*(x + 2*y);
 }
 
-// Write the series in an Exodus file on the nodes of the basal mesh of a disc built with
-// basal_method: gather the GIDs and coordinates on rank 0
-void write_smb_series (const Teuchos::RCP<const Teuchos_Comm>& comm,
-                       const std::string& method, const std::string& file)
+// The basal mesh of a disc built with basal_method, gathered on rank 0 (empty on the other
+// ranks), and its bounding box (on all ranks)
+struct BasalMesh {
+  std::vector<int64_t> ids;        // node ids in a file: GID + 1
+  std::vector<double>  x, y;
+  std::vector<int64_t> triangles;  // positions in the node lists, 3 per triangle
+  double xmin = 0, xmax = 0, ymin = 0, ymax = 0;
+};
+
+BasalMesh gather_basal_mesh (const Teuchos::RCP<const Teuchos_Comm>& comm, const std::string& method)
 {
   using namespace Albany;
 
@@ -194,30 +209,104 @@ void write_smb_series (const Teuchos::RCP<const Teuchos_Comm>& comm,
   auto serial_coords = Thyra::createMembers(serial_vs,2);
   cas->combine(*ov_coords,*serial_coords,CombineMode::INSERT);
 
+  // The triangles, as node GIDs
+  const auto ov_gids = getGlobalElements(ov_vs);
+  const auto elem_lids = node_dof_mgr->elem_dof_lids().host();
+  Teuchos::Array<GO> tri_gids, all_tri_gids;
+  for (int ie=0; ie<elem_lids.extent_int(0); ++ie) {
+    for (int in=0; in<3; ++in) {
+      tri_gids.push_back(ov_gids[elem_lids(ie,in)]);
+    }
+  }
+  gatherV(comm,tri_gids(),all_tri_gids,0);
+
+  BasalMesh m;
+  double bbox[4] = {0,0,0,0};
   if (comm->getRank()==0) {
     const auto c = getLocalData(*serial_coords);
-    std::vector<int64_t> ids;
-    std::vector<double> x, y;
+    std::map<GO,int64_t> pos;
     for (int i=0; i<all_gids.size(); ++i) {
-      ids.push_back(all_gids[i]+1);
-      x.push_back(c[0][i]);
-      y.push_back(c[1][i]);
+      m.ids.push_back(all_gids[i]+1);
+      m.x.push_back(c[0][i]);
+      m.y.push_back(c[1][i]);
+      pos[all_gids[i]] = i;
     }
+    for (const auto gid : all_tri_gids) {
+      m.triangles.push_back(pos.at(gid));
+    }
+    bbox[0] = *std::min_element(m.x.begin(),m.x.end());
+    bbox[1] = *std::max_element(m.x.begin(),m.x.end());
+    bbox[2] = *std::min_element(m.y.begin(),m.y.end());
+    bbox[3] = *std::max_element(m.y.begin(),m.y.end());
+  }
+  Teuchos::broadcast(*comm,0,4,bbox);
+  m.xmin = bbox[0];
+  m.xmax = bbox[1];
+  m.ymin = bbox[2];
+  m.ymax = bbox[3];
+  return m;
+}
+
+using field_t = std::function<double(double,double,double)>;
+
+// Write (on rank 0) the series of 'smb' at times 0, 1, 2, equal to f, on the given nodes and
+// triangles (none: a file of nodes only)
+void write_series (const Teuchos_Comm& comm, const std::string& file,
+                   const std::vector<int64_t>& ids, const std::vector<double>& x, const std::vector<double>& y,
+                   const std::vector<int64_t>& triangles, const field_t& f)
+{
+  if (comm.getRank()==0) {
     std::vector<std::vector<std::vector<double>>> values(3,std::vector<std::vector<double>>(1));
     for (int k=0; k<3; ++k) {
       for (std::size_t n=0; n<ids.size(); ++n) {
-        values[k][0].push_back(smb_ex(x[n],y[n],k));
+        values[k][0].push_back(f(x[n],y[n],k));
       }
     }
-    exodus::writeNodalTimeSeries(file,2,ids,x,y,{},{0.0,1.0,2.0},{"smb"},values);
+    Albany::exodus::writeNodalTimeSeries(file,2,ids,x,y,{},{0.0,1.0,2.0},{"smb"},values,triangles);
   }
-  comm->barrier();
+  comm.barrier();
 }
 
-// Add the 'smb' field, read from the series in file, to the basal 'Required Fields Info'
-params_modifier_t series_adder (const std::string& file)
+// The same, on a grid of nx x ny cells of [x0,x1]x[y0,y1], in triangles
+void write_grid_series (const Teuchos_Comm& comm, const std::string& file, const int nx, const int ny,
+                        const double x0, const double x1, const double y0, const double y1, const field_t& f)
 {
-  return [file](Teuchos::ParameterList& req) {
+  std::vector<int64_t> ids, triangles;
+  std::vector<double> x, y;
+  for (int j=0; j<=ny; ++j) {
+    for (int i=0; i<=nx; ++i) {
+      ids.push_back(1 + j*(nx+1) + i);
+      x.push_back(x0 + (x1-x0)*i/nx);
+      y.push_back(y0 + (y1-y0)*j/ny);
+    }
+  }
+  for (int j=0; j<ny; ++j) {
+    for (int i=0; i<nx; ++i) {
+      const int64_t a = j*(nx+1)+i, b = a+1, c = a+nx+2, d = a+nx+1;
+      if ((i+j)%2==0) {
+        triangles.insert(triangles.end(),{a,b,c, a,c,d});
+      } else {
+        triangles.insert(triangles.end(),{a,b,d, b,c,d});
+      }
+    }
+  }
+  write_series(comm,file,ids,x,y,triangles,f);
+}
+
+// Write the series of smb_ex in an Exodus file on the nodes of the basal mesh of a disc built
+// with basal_method
+void write_smb_series (const Teuchos::RCP<const Teuchos_Comm>& comm,
+                       const std::string& method, const std::string& file)
+{
+  const auto mesh = gather_basal_mesh(comm,method);
+  write_series(*comm,file,mesh.ids,mesh.x,mesh.y,{},smb_ex);
+}
+
+// Add the 'smb' field, read from the series in file, to the basal 'Required Fields Info'.
+// source: the 'Source Mesh' (Same: the file is on the basal mesh, File: on its own mesh)
+params_modifier_t series_adder (const std::string& file, const std::string& source = "Same")
+{
+  return [file,source](Teuchos::ParameterList& req) {
     req.set<int>("Number Of Fields",8);
     auto& f = req.sublist("Field 7");
     f.set<std::string>("Field Name","smb");
@@ -225,6 +314,7 @@ params_modifier_t series_adder (const std::string& file)
     f.set<std::string>("Field Origin","File");
     auto& ts = f.sublist("Time Series");
     ts.set<std::string>("File Name",file);
+    ts.set<std::string>("Source Mesh",source);
     ts.set<std::string>("Interpolation","Linear");
     ts.set<std::string>("Out Of Range","Clamp");
   };
@@ -504,6 +594,116 @@ TEUCHOS_UNIT_TEST (TimeDependentInputs, TimeSeries)
 }
 #endif
 
+#if defined(ALBANY_EXODUS) && defined(ALBANY_STK_SEARCH)
+TEUCHOS_UNIT_TEST (TimeDependentInputs, SourceMeshFile)
+{
+  using namespace Albany;
+
+  auto comm = getDefaultComm();
+  const std::string np = "_np" + std::to_string(comm->getSize()) + ".exo";
+
+  // A field that is not linear in x and y: only a mesh with the same nodes gives it exactly
+  auto smb_nl = [](const double x, const double y, const double t) {
+    const double tc = std::min(std::max(t,0.0),2.0);
+    return (tc+1)*(1 + std::sin(3*x)*std::cos(2*y));
+  };
+
+  for (const auto& method : basal_methods()) {
+    out << " -> basal mesh: " << method << "\n";
+    const auto mesh = gather_basal_mesh(comm,method);
+    const std::string base = "td_inputs_file_mesh_" + method;
+
+    // The values of 'smb' in the basal elem states at time t, against f
+    auto check = [&](const Teuchos::RCP<AbstractDiscretization>& disc, const double t,
+                     const std::function<double(double,double)>& f, const std::string& msg) {
+      out << "    checking " << msg << " at t=" << t << "\n";
+      disc->updateTimeDependentInputs(t);
+      auto bdisc = disc->getSideSetDiscretizations().at("basalside");
+      auto bmfa  = bdisc->getMeshStruct()->get_field_accessor();
+      const auto& bcoords = bdisc->getCoords();
+      for (int ws=0; ws<bdisc->getNumWorksets(); ++ws) {
+        auto smb_h = bmfa->getElemStates()[ws].at("smb").host();
+        for (int ie=0; ie<smb_h.extent_int(0); ++ie) {
+          for (int in=0; in<smb_h.extent_int(1); ++in) {
+            const double* xy = bcoords[ws][ie][in];
+            TEST_FLOATING_EQUALITY (smb_h(ie,in)+10,f(xy[0],xy[1])+10,tol);
+          }
+        }
+      }
+    };
+
+    // Grids coarser and finer than the basal mesh, covering it: a field linear in x and y is exact
+    const std::vector<std::pair<int,int>> grids = {{1,1},{7,5}};
+    for (const auto& g : grids) {
+      const std::string file = base + "_grid" + std::to_string(g.first) + np;
+      write_grid_series(*comm,file,g.first,g.second,mesh.xmin,mesh.xmax,mesh.ymin,mesh.ymax,smb_ex);
+      auto disc = create_disc(comm,method,series_adder(file,"File"));
+      for (const double t : {0.5, 1.75, 5.0}) {
+        check(disc,t,[t](double x, double y) { return smb_ex(x,y,t); },
+              std::to_string(g.first) + "x" + std::to_string(g.second) + " grid");
+      }
+    }
+
+    // A renumbered copy of the basal mesh (nodes in reverse order, other ids) gives the same
+    // values as the basal mesh's own file, for any field
+    {
+      const std::string same_file = base + "_same" + np;
+      const std::string copy_file = base + "_copy" + np;
+      write_series(*comm,same_file,mesh.ids,mesh.x,mesh.y,{},smb_nl);
+      std::vector<int64_t> copy_ids, copy_triangles;
+      std::vector<double> copy_x, copy_y;
+      const int64_t n = mesh.ids.size();
+      for (int64_t p=0; p<n; ++p) {
+        copy_ids.push_back(5000 + 2*p);
+        copy_x.push_back(mesh.x[n-1-p]);
+        copy_y.push_back(mesh.y[n-1-p]);
+      }
+      for (const auto v : mesh.triangles) {
+        copy_triangles.push_back(n-1-v);
+      }
+      write_series(*comm,copy_file,copy_ids,copy_x,copy_y,copy_triangles,smb_nl);
+
+      auto disc_same = create_disc(comm,method,series_adder(same_file,"Same"));
+      auto disc_copy = create_disc(comm,method,series_adder(copy_file,"File"));
+      for (const double t : {0.5, 1.75}) {
+        check(disc_same,t,[&](double x, double y) { return smb_nl(x,y,t); },"the basal mesh's file");
+        check(disc_copy,t,[&](double x, double y) { return smb_nl(x,y,t); },"a renumbered copy");
+      }
+    }
+
+    // A grid of the left half only: the basal nodes on the right take the values of the closest
+    // point of the grid, on its right edge ('Outside Policy: Nearest', the default)...
+    const double xmid = 0.5*(mesh.xmin+mesh.xmax);
+    const std::string half_file = base + "_half" + np;
+    write_grid_series(*comm,half_file,3,2,mesh.xmin,xmid,mesh.ymin,mesh.ymax,smb_ex);
+    auto half_disc = create_disc(comm,method,series_adder(half_file,"File"));
+    check(half_disc,1.5,[&](double x, double y) { return smb_ex(std::min(x,xmid),y,1.5); },"a grid of the left half");
+
+    // ... or an error with 'Outside Policy: Error'
+    auto set_ts = [](const std::string& file, const std::string& source,
+                     const std::function<void(Teuchos::ParameterList&)>& modify) {
+      return [=](Teuchos::ParameterList& req) {
+        series_adder(file,source)(req);
+        modify(req.sublist("Field 7").sublist("Time Series"));
+      };
+    };
+    auto outside_error = [](Teuchos::ParameterList& ts) { ts.set<std::string>("Outside Policy","Error"); };
+    TEST_THROW (create_disc(comm,method,set_ts(half_file,"File",outside_error)),std::runtime_error);
+
+    // Invalid options: a 'Source Mesh' other than Same and File, an 'Outside Policy' for a file on
+    // the basal mesh or with an invalid value, and a 'Mesh Check Tolerance' for a file mesh
+    const std::string grid_file = base + "_grid1" + np;
+    auto nothing = [](Teuchos::ParameterList&) {};
+    TEST_THROW (create_disc(comm,method,set_ts(grid_file,"Grid",nothing)),std::logic_error);
+    TEST_THROW (create_disc(comm,method,set_ts(base + "_same" + np,"Same",outside_error)),std::logic_error);
+    auto bad_policy = [](Teuchos::ParameterList& ts) { ts.set<std::string>("Outside Policy","Clamp"); };
+    TEST_THROW (create_disc(comm,method,set_ts(grid_file,"File",bad_policy)),std::logic_error);
+    auto mesh_check = [](Teuchos::ParameterList& ts) { ts.set<double>("Mesh Check Tolerance",1e-6); };
+    TEST_THROW (create_disc(comm,method,set_ts(grid_file,"File",mesh_check)),std::logic_error);
+  }
+}
+#endif
+
 #if defined(ALBANY_OMEGAH) && defined(ALBANY_STK_SEARCH)
 TEUCHOS_UNIT_TEST (TimeDependentInputs, Adaptation)
 {
@@ -511,109 +711,120 @@ TEUCHOS_UNIT_TEST (TimeDependentInputs, Adaptation)
 
   auto comm = getDefaultComm();
 
+  // The time series of 'smb' on the basal mesh, and on a grid of its own (remapped from the
+  // grid after each adaptation)
+  std::vector<std::pair<std::string,params_modifier_t>> series;
 #ifdef ALBANY_EXODUS
-  const std::string file = "td_inputs_smb_adapt_np" + std::to_string(comm->getSize()) + ".exo";
+  const std::string np = "_np" + std::to_string(comm->getSize()) + ".exo";
+  const std::string file = "td_inputs_smb_adapt" + np;
   write_smb_series(comm,"Omegah",file);
-  const auto add_series = series_adder(file);
+  series.emplace_back("Same",series_adder(file,"Same"));
+  const auto mesh = gather_basal_mesh(comm,"Omegah");
+  const std::string grid_file = "td_inputs_smb_adapt_grid" + np;
+  write_grid_series(*comm,grid_file,5,3,mesh.xmin,mesh.xmax,mesh.ymin,mesh.ymax,smb_ex);
+  series.emplace_back("File",series_adder(grid_file,"File"));
 #else
-  const params_modifier_t add_series;
+  series.emplace_back("none",params_modifier_t());
 #endif
 
   // 'Null Adapt' leaves the mesh unchanged (the remap must be the identity), 'Refine Only'
   // splits the edges (the remap must be exact for fields linear in x and y)
-  for (const std::string knob : {"Null Adapt","Refine Only"}) {
-    out << " -> " << knob << "\n";
-    auto adaptive = [&](Teuchos::ParameterList& basal) {
-      auto& adapt_params = basal.sublist("Mesh Adaptivity");
-      adapt_params.set<std::string>("Type","Test");
-      adapt_params.set<bool>(knob,true);
-    };
-    auto disc  = create_disc(comm,"Omegah",add_series,adaptive);
-    auto bdisc = disc->getSideSetDiscretizations().at("basalside");
-    auto bmfa  = bdisc->getMeshStruct()->get_field_accessor();
-    auto mfa   = disc->getMeshStruct()->get_field_accessor();
-
-    // By default, all the nodal inputs are remapped from the reference mesh
-    auto bmesh = Teuchos::rcp_dynamic_cast<OmegahGenericMesh>(bdisc->getMeshStruct(),true);
-    std::set<std::string> expected = {"thickness","surface_height","beta","gamma","stat","param_t","vec"};
-#ifdef ALBANY_EXODUS
-    expected.insert("smb");
-#endif
-    TEST_ASSERT (bmesh->getFieldsRemappedFromReference()==expected);
-
-    // All the inputs at time t, in the basal elem states and in the 3d states extruded from them
-    auto check = [&](const double t, const std::string& msg) {
-      out << "    checking states " << msg << "\n";
-      const std::map<std::string,std::function<double(double,double)>> scalars = {
-        {"thickness", [](double,double)       { return 1.0; }},
-        {"stat",      [](double x,double y)   { return stat_ex(x,y); }},
-        {"param_t",   [](double x,double)     { return param_t_ex(x); }},
-        {"beta",      [t](double x,double y)  { return beta_ex(x,y,t); }},
-        {"gamma",     [t](double,double)      { return gamma_ex(t); }},
-#ifdef ALBANY_EXODUS
-        {"smb",       [t](double x,double y)  { return smb_ex(x,y,t); }},
-#endif
+  for (const auto& source_and_adder : series) {
+    const auto& add_series = source_and_adder.second;
+    for (const std::string knob : {"Null Adapt","Refine Only"}) {
+      out << " -> " << knob << ", time series source mesh: " << source_and_adder.first << "\n";
+      auto adaptive = [&](Teuchos::ParameterList& basal) {
+        auto& adapt_params = basal.sublist("Mesh Adaptivity");
+        adapt_params.set<std::string>("Type","Test");
+        adapt_params.set<bool>(knob,true);
       };
-      const auto& bcoords = bdisc->getCoords();
-      for (int ws=0; ws<bdisc->getNumWorksets(); ++ws) {
-        const auto& bstates = bmfa->getElemStates()[ws];
-        for (const auto& [name,f] : scalars) {
-          auto v_h = bstates.at(name).host();
+      auto disc  = create_disc(comm,"Omegah",add_series,adaptive);
+      auto bdisc = disc->getSideSetDiscretizations().at("basalside");
+      auto bmfa  = bdisc->getMeshStruct()->get_field_accessor();
+      auto mfa   = disc->getMeshStruct()->get_field_accessor();
+
+      // By default, all the nodal inputs are remapped from the reference mesh
+      auto bmesh = Teuchos::rcp_dynamic_cast<OmegahGenericMesh>(bdisc->getMeshStruct(),true);
+      std::set<std::string> expected = {"thickness","surface_height","beta","gamma","stat","param_t","vec"};
+#ifdef ALBANY_EXODUS
+      expected.insert("smb");
+#endif
+      TEST_ASSERT (bmesh->getFieldsRemappedFromReference()==expected);
+
+      // All the inputs at time t, in the basal elem states and in the 3d states extruded from them
+      auto check = [&](const double t, const std::string& msg) {
+        out << "    checking states " << msg << "\n";
+        const std::map<std::string,std::function<double(double,double)>> scalars = {
+          {"thickness", [](double,double)       { return 1.0; }},
+          {"stat",      [](double x,double y)   { return stat_ex(x,y); }},
+          {"param_t",   [](double x,double)     { return param_t_ex(x); }},
+          {"beta",      [t](double x,double y)  { return beta_ex(x,y,t); }},
+          {"gamma",     [t](double,double)      { return gamma_ex(t); }},
+#ifdef ALBANY_EXODUS
+          {"smb",       [t](double x,double y)  { return smb_ex(x,y,t); }},
+#endif
+        };
+        const auto& bcoords = bdisc->getCoords();
+        for (int ws=0; ws<bdisc->getNumWorksets(); ++ws) {
+          const auto& bstates = bmfa->getElemStates()[ws];
+          for (const auto& [name,f] : scalars) {
+            auto v_h = bstates.at(name).host();
+            for (int ie=0; ie<v_h.extent_int(0); ++ie) {
+              for (int in=0; in<v_h.extent_int(1); ++in) {
+                const double* xy = bcoords[ws][ie][in];
+                TEST_FLOATING_EQUALITY (v_h(ie,in)+10,f(xy[0],xy[1])+10,tol);
+              }
+            }
+          }
+          auto v_h = bstates.at("vec").host();
           for (int ie=0; ie<v_h.extent_int(0); ++ie) {
             for (int in=0; in<v_h.extent_int(1); ++in) {
               const double* xy = bcoords[ws][ie][in];
-              TEST_FLOATING_EQUALITY (v_h(ie,in)+10,f(xy[0],xy[1])+10,tol);
+              for (int j=0; j<vec_dim; ++j) {
+                TEST_FLOATING_EQUALITY (v_h(ie,in,j)+10,vec_ex(xy[0],xy[1],t,j)+10,tol);
+              }
             }
           }
         }
-        auto v_h = bstates.at("vec").host();
-        for (int ie=0; ie<v_h.extent_int(0); ++ie) {
-          for (int in=0; in<v_h.extent_int(1); ++in) {
-            const double* xy = bcoords[ws][ie][in];
-            for (int j=0; j<vec_dim; ++j) {
-              TEST_FLOATING_EQUALITY (v_h(ie,in,j)+10,vec_ex(xy[0],xy[1],t,j)+10,tol);
+        const auto& coords = disc->getCoords();
+        for (int ws=0; ws<disc->getNumWorksets(); ++ws) {
+          auto b3_h = mfa->getElemStates()[ws].at("beta").host();
+          auto s3_h = mfa->getElemStates()[ws].at("stat").host();
+          for (int ie=0; ie<b3_h.extent_int(0); ++ie) {
+            for (int in=0; in<b3_h.extent_int(1); ++in) {
+              const double* xyz = coords[ws][ie][in];
+              TEST_FLOATING_EQUALITY (b3_h(ie,in)+10,beta_ex(xyz[0],xyz[1],t)+10,tol);
+              TEST_FLOATING_EQUALITY (s3_h(ie,in)+10,stat_ex(xyz[0],xyz[1])+10,tol);
             }
           }
         }
-      }
-      const auto& coords = disc->getCoords();
-      for (int ws=0; ws<disc->getNumWorksets(); ++ws) {
-        auto b3_h = mfa->getElemStates()[ws].at("beta").host();
-        auto s3_h = mfa->getElemStates()[ws].at("stat").host();
-        for (int ie=0; ie<b3_h.extent_int(0); ++ie) {
-          for (int in=0; in<b3_h.extent_int(1); ++in) {
-            const double* xyz = coords[ws][ie][in];
-            TEST_FLOATING_EQUALITY (b3_h(ie,in)+10,beta_ex(xyz[0],xyz[1],t)+10,tol);
-            TEST_FLOATING_EQUALITY (s3_h(ie,in)+10,stat_ex(xyz[0],xyz[1])+10,tol);
-          }
-        }
-      }
-    };
+      };
 
-    disc->updateTimeDependentInputs(1.5);
-    check(1.5,"before adapting");
+      disc->updateTimeDependentInputs(1.5);
+      check(1.5,"before adapting");
 
-    const auto num_nodes_before = bdisc->getNodeDOFManager()->vs()->dim();
-    auto adapt_data = Teuchos::rcp(new AdaptationData());
-    adapt_data->type = AdaptationType::Topology;
-    disc->adapt(adapt_data);
-    const auto num_nodes_after = bdisc->getNodeDOFManager()->vs()->dim();
-    if (knob=="Null Adapt") {
-      TEST_EQUALITY (num_nodes_after,num_nodes_before);
-    } else {
-      TEST_ASSERT (num_nodes_after>num_nodes_before);
+      const auto num_nodes_before = bdisc->getNodeDOFManager()->vs()->dim();
+      auto adapt_data = Teuchos::rcp(new AdaptationData());
+      adapt_data->type = AdaptationType::Topology;
+      disc->adapt(adapt_data);
+      const auto num_nodes_after = bdisc->getNodeDOFManager()->vs()->dim();
+      if (knob=="Null Adapt") {
+        TEST_EQUALITY (num_nodes_after,num_nodes_before);
+      } else {
+        TEST_ASSERT (num_nodes_after>num_nodes_before);
+      }
+
+      // The adaptation brought the time-dependent inputs to their last time on the new mesh
+      check(1.5,"after adapting");
+
+      // The time series interpolate their snapshots on the new mesh
+      disc->updateTimeDependentInputs(0.5);
+      check(0.5,"at a new time, after adapting");
+
+      // A second adaptation remaps from the reference mesh again
+      disc->adapt(adapt_data);
+      check(0.5,"after adapting again");
     }
-
-    // The adaptation brought the time-dependent inputs to their last time on the new mesh
-    check(1.5,"after adapting");
-
-    // The time series interpolate their snapshots on the new mesh
-    disc->updateTimeDependentInputs(0.5);
-    check(0.5,"at a new time, after adapting");
-
-    // A second adaptation remaps from the reference mesh again
-    disc->adapt(adapt_data);
-    check(0.5,"after adapting again");
   }
 
   // 'Transfer On Adaptation'

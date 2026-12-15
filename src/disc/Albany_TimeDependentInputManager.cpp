@@ -7,8 +7,14 @@
 #include "Albany_TimeDependentInputManager.hpp"
 
 #include "Albany_config.h"
+#include "Albany_CombineAndScatterManager.hpp"
+#include "Albany_CommUtils.hpp"
+#include "Albany_CrsFieldRemapper.hpp"
 #include "Albany_DiscretizationUtils.hpp"
+#include "Albany_GlobalLocalIndexer.hpp"
 #include "Albany_IdentityFieldRemapper.hpp"
+#include "Albany_RemapBuilder.hpp"
+#include "Albany_ThyraUtils.hpp"
 #ifdef ALBANY_EXODUS
 #include "Albany_ExodusTimeSeriesReader.hpp"
 #endif
@@ -64,6 +70,36 @@ double getReal (const Teuchos::ParameterList& pl, const std::string& name, const
       "Error! Parameter '" << name << "' in '" << pl.name() << "' must be a number.\n");
   return pl.get<double>(name);
 }
+
+#if defined(ALBANY_EXODUS) && defined(ALBANY_STK_SEARCH)
+// A remapper onto a space that overlaps across ranks (e.g., the owned and shared nodes of an
+// STK mesh): the remap onto the one-to-one version of that space, then a copy to the other
+// entries
+class OverlapFieldRemapper : public FieldRemapper
+{
+public:
+  OverlapFieldRemapper (const Teuchos::RCP<const FieldRemapper>& owned_remapper,
+                        const Teuchos::RCP<const Thyra_VectorSpace>& overlapped_vs)
+   : m_owned_remapper (owned_remapper)
+   , m_overlapped_vs (overlapped_vs)
+   , m_cas (createCombineAndScatterManager(owned_remapper->targetSpace(),overlapped_vs))
+  {}
+
+  Teuchos::RCP<const Thyra_VectorSpace> sourceSpace () const override { return m_owned_remapper->sourceSpace(); }
+  Teuchos::RCP<const Thyra_VectorSpace> targetSpace () const override { return m_overlapped_vs; }
+
+  void remap (const Thyra_MultiVector& src, Thyra_MultiVector& dst) const override {
+    auto owned = Thyra::createMembers(m_owned_remapper->targetSpace(),src.domain()->dim());
+    m_owned_remapper->remap(src,*owned);
+    m_cas->scatter(*owned,dst,CombineMode::INSERT);
+  }
+
+private:
+  Teuchos::RCP<const FieldRemapper>            m_owned_remapper;
+  Teuchos::RCP<const Thyra_VectorSpace>        m_overlapped_vs;
+  Teuchos::RCP<const CombineAndScatterManager> m_cas;
+};
+#endif
 
 } // anonymous namespace
 
@@ -198,7 +234,8 @@ createSeriesField (const std::string& name, const Teuchos::ParameterList& fparam
   // Check the parameter names: misspelled options would be silently ignored otherwise
   const std::vector<std::string> valid = {
     "File Name", "File Format", "Database Field Name", "Source Mesh", "Interpolation", "Out Of Range",
-    "Time Tolerance", "Time Scale", "Time Offset", "Period", "Period Start", "Mesh Check Tolerance"
+    "Time Tolerance", "Time Scale", "Time Offset", "Period", "Period Start", "Mesh Check Tolerance",
+    "Outside Policy"
   };
   for (auto it=ts.begin(); it!=ts.end(); ++it) {
     const auto& key = ts.name(it);
@@ -217,10 +254,33 @@ createSeriesField (const std::string& name, const Teuchos::ParameterList& fparam
   TEUCHOS_TEST_FOR_EXCEPTION (format!="Exodus", Teuchos::Exceptions::InvalidParameterValue,
       "Error! Invalid 'File Format' (" << format << ") for the time series of field '" << name << "'.\n"
       "  Only 'Exodus' is supported for now.\n");
+  // Where the snapshots are: on the simulation mesh, or on the file's own mesh
   const std::string source_mesh = getOr(ts,"Source Mesh","Same");
-  TEUCHOS_TEST_FOR_EXCEPTION (source_mesh!="Same", Teuchos::Exceptions::InvalidParameterValue,
+  TEUCHOS_TEST_FOR_EXCEPTION (source_mesh!="Same" and source_mesh!="File", Teuchos::Exceptions::InvalidParameterValue,
       "Error! Invalid 'Source Mesh' (" << source_mesh << ") for the time series of field '" << name << "'.\n"
-      "  Only 'Same' (the file is on the simulation mesh) is supported for now.\n");
+      "  Valid values: Same (the file is on the simulation mesh), File (remap from the file's own mesh).\n");
+  const bool on_file_mesh = source_mesh=="File";
+  TEUCHOS_TEST_FOR_EXCEPTION (on_file_mesh and ts.isParameter("Mesh Check Tolerance"), Teuchos::Exceptions::InvalidParameter,
+      "Error! The time series of field '" << name << "' has 'Source Mesh: File' and a 'Mesh Check Tolerance',\n"
+      "  which is for files on the simulation mesh ('Source Mesh: Same').\n");
+  TEUCHOS_TEST_FOR_EXCEPTION (not on_file_mesh and ts.isParameter("Outside Policy"), Teuchos::Exceptions::InvalidParameter,
+      "Error! The time series of field '" << name << "' has an 'Outside Policy', which is for files\n"
+      "  on their own mesh ('Source Mesh: File').\n");
+  const std::string outside_policy = getOr(ts,"Outside Policy","Nearest");
+  TEUCHOS_TEST_FOR_EXCEPTION (outside_policy!="Nearest" and outside_policy!="Error", Teuchos::Exceptions::InvalidParameterValue,
+      "Error! Invalid 'Outside Policy' (" << outside_policy << ") for the time series of field '" << name << "'.\n"
+      "  Valid values: Nearest (the values of the closest point of the file's mesh), Error.\n");
+  if (on_file_mesh) {
+#ifndef ALBANY_STK_SEARCH
+    TEUCHOS_TEST_FOR_EXCEPTION (true, std::logic_error,
+        "Error! The time series of field '" << name << "' has 'Source Mesh: File': remapping from the\n"
+        "  file's mesh needs Albany built with STK search (Trilinos_ENABLE_STKSearch=ON).\n");
+#endif
+    TEUCHOS_TEST_FOR_EXCEPTION (m_mesh_access.mesh_dim!=2, std::logic_error,
+        "Error! The time series of field '" << name << "' has 'Source Mesh: File', but the mesh has\n"
+        "  dimension " << m_mesh_access.mesh_dim << ". The file's triangles are remapped in x and y, onto a 2d mesh\n"
+        "  (e.g., the basal mesh of an extruded discretization).\n");
+  }
 
   // The file: 'File Name', or the mesh file for 'Field Origin: Mesh'
   std::string file = getOr(ts,"File Name","");
@@ -270,20 +330,42 @@ createSeriesField (const std::string& name, const Teuchos::ParameterList& fparam
   opts.period        = getReal(ts,"Period",opts.period);
   opts.period_start  = getReal(ts,"Period Start",opts.period_start);
 
-  // The file's nodes, checked against the mesh once per file (all ranks build them)
-  auto& nodes = m_files[file];
-  if (nodes.is_null()) {
-    coords_view_t x, y, z;
-    const auto vs = m_mesh_access.get_nodes(x,y,z);
-    nodes = Teuchos::rcp(new ExodusFileNodes(file,vs,x,y,z,getReal(ts,"Mesh Check Tolerance",1e-6),m_mesh_access.comm));
+  // The file's nodes, once per file (all ranks build them): checked against the mesh, or on
+  // the file's own mesh, with the remapper onto the mesh nodes
+  Teuchos::RCP<const ExodusFileNodes> nodes;
+  Teuchos::RCP<const FieldRemapper> remapper;
+  if (on_file_mesh) {
+    auto it = m_file_meshes.find(file);
+    if (it==m_file_meshes.end()) {
+      FileMesh fm;
+      fm.nodes = Teuchos::rcp(new ExodusFileNodes(file,m_mesh_access.comm));
+      buildFileMeshRemapper(file,fm,true);
+      it = m_file_meshes.emplace(file,fm).first;
+    }
+    nodes    = it->second.nodes;
+    remapper = it->second.remapper;
+  } else {
+    auto& file_nodes = m_files[file];
+    if (file_nodes.is_null()) {
+      coords_view_t x, y, z;
+      const auto vs = m_mesh_access.get_nodes(x,y,z);
+      file_nodes = Teuchos::rcp(new ExodusFileNodes(file,vs,x,y,z,getReal(ts,"Mesh Check Tolerance",1e-6),m_mesh_access.comm));
+    }
+    nodes = file_nodes;
   }
 
   const std::string db_name = getOr(ts,"Database Field Name",fparams.get<std::string>("Field Name"));
-  auto reader   = Teuchos::rcp(new ExodusTimeSeriesReader(nodes,db_name,num_components,scale_factors));
-  auto remapper = Teuchos::rcp(new IdentityFieldRemapper(reader->sourceSpace()));
+  auto reader = Teuchos::rcp(new ExodusTimeSeriesReader(nodes,db_name,num_components,scale_factors));
+  if (remapper.is_null()) {
+    remapper = Teuchos::rcp(new IdentityFieldRemapper(reader->sourceSpace()));
+  }
 
   SeriesField f;
-  f.name = name;
+  f.name          = name;
+  f.file          = file;
+  f.on_file_mesh  = on_file_mesh;
+  f.outside_error = outside_policy=="Error";
+  checkOutside(f);
   try {
     f.series = Teuchos::rcp(new TimeSeriesField(name,reader,opts,remapper));
   } catch (const std::invalid_argument& e) {
@@ -296,8 +378,8 @@ createSeriesField (const std::string& name, const Teuchos::ParameterList& fparam
   if (m_mesh_access.comm->getRank()==0) {
     const auto& times = f.series->timeAxis().times();
     std::cout << "  - Time series field '" << name << "': " << times.size() << " snapshot(s) of '"
-              << db_name << "' in '" << file << "', model times [" << times.front() << ", "
-              << times.back() << "].\n";
+              << db_name << "' in '" << file << "'" << (on_file_mesh ? ", remapped from the file's mesh" : "")
+              << ", model times [" << times.front() << ", " << times.back() << "].\n";
   }
   return f;
 #endif
@@ -410,9 +492,106 @@ update (const double t)
 }
 
 void TimeDependentInputManager::
-setSeriesRemapper (const Teuchos::RCP<const FieldRemapper>& R)
+buildFileMeshRemapper (const std::string& file, FileMesh& fm, const bool at_setup) const
 {
+#if defined(ALBANY_EXODUS) && defined(ALBANY_STK_SEARCH)
+  const auto& comm = m_mesh_access.comm;
+
+  // The weights are computed at the owned mesh nodes. If the nodes where the fields are stored
+  // overlap across ranks (e.g., the owned and shared nodes of an STK mesh), each node is owned
+  // by one of the ranks that have it, and the values are then copied to the other ranks.
+  coords_view_t x, y, z;
+  const auto nodes_vs = m_mesh_access.get_nodes(x,y,z);
+  const bool one_to_one = isOneToOne(nodes_vs);
+  const auto owned_vs = one_to_one ? nodes_vs : createOneToOneVectorSpace(nodes_vs);
+  const int num_local = getLocalSubdim(nodes_vs);
+  TEUCHOS_TEST_FOR_EXCEPTION (x.extent_int(0)!=num_local or y.extent_int(0)!=num_local, std::logic_error,
+      "Error! The mesh must give the x and y coordinates of its nodes to remap from the mesh of '" << file << "'.\n");
+
+  auto x_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),x);
+  auto y_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),y);
+  const auto indexer = createGlobalLocalIndexer(nodes_vs);
+  remap::QueryPoints targets;
+  targets.dim = 2;
+  for (const GO gid : getGlobalElements(owned_vs)) {
+    const LO lid = indexer->getLocalElement(gid);
+    targets.coords.push_back(x_h(lid,0));
+    targets.coords.push_back(y_h(lid,0));
+    targets.gids.push_back(gid);
+  }
+
+  // Mesh nodes outside the file's mesh take the values of its closest point (the check for
+  // 'Outside Policy: Error' is done for each field, see checkOutside)
+  const auto mpi_comm = getMpiCommFromTeuchosComm(comm);
+  const auto w = remap::buildP1Weights(fm.nodes->fileMeshGeometry(),targets,remap::RemapOptions(),mpi_comm);
+  Teuchos::RCP<const FieldRemapper> R = Teuchos::rcp(new CrsFieldRemapper(fm.nodes->valuesSpace(),owned_vs,
+                                                     w.num_cols_per_row,w.row_gids,w.col_gids,w.vals));
+  if (not one_to_one) {
+    R = Teuchos::rcp(new OverlapFieldRemapper(R,nodes_vs));
+  }
+  fm.remapper = R;
+
+  const auto counts = remap::countStatus(w,mpi_comm);
+  fm.num_outside = counts.outside;
+  if (comm->getRank()==0) {
+    if (at_setup) {
+      std::cout << "  - Remap from the mesh of '" << file << "' onto " << counts.inside+counts.near+counts.outside
+                << " mesh nodes (P1 interpolation).\n";
+    }
+    if (counts.outside>0) {
+      std::cout << "WARNING! " << counts.outside << " mesh nodes are outside the mesh of '" << file << "':\n"
+                << "         there, the time series read from it take the values of the closest point of that mesh.\n";
+    }
+  }
+#else
+  (void) file;
+  (void) fm;
+  (void) at_setup;
+  TEUCHOS_TEST_FOR_EXCEPTION (true, std::logic_error,
+      "Error! Remapping from the mesh of a file needs Albany built with Exodus and STK search.\n");
+#endif
+}
+
+void TimeDependentInputManager::
+checkOutside (const SeriesField& f) const
+{
+  if (not f.on_file_mesh or not f.outside_error) {
+    return;
+  }
+  // The count is global, so all ranks throw together
+  const auto num_outside = m_file_meshes.at(f.file).num_outside;
+  TEUCHOS_TEST_FOR_EXCEPTION (num_outside>0, std::runtime_error,
+      "Error! " << num_outside << " mesh nodes are outside the mesh of '" << f.file << "', and the time series\n"
+      "  of field '" << f.name << "' read from it has 'Outside Policy: Error'.\n"
+      "  ('Outside Policy: Nearest' gives them the values of the closest point of the file's mesh.)\n");
+}
+
+bool TimeDependentInputManager::
+hasSeriesOnSimulationMesh () const
+{
+  return std::any_of(m_series.begin(),m_series.end(),[](const SeriesField& f) { return not f.on_file_mesh; });
+}
+
+void TimeDependentInputManager::
+meshChanged (const Teuchos::RCP<const FieldRemapper>& R_reference)
+{
+  // New weights from the mesh of each file in use onto the new nodes
+  std::set<std::string> files;
+  for (const auto& f : m_series) {
+    if (f.on_file_mesh) {
+      files.insert(f.file);
+    }
+  }
+  for (const auto& file : files) {
+    buildFileMeshRemapper(file,m_file_meshes.at(file),false);
+  }
+
   for (auto& f : m_series) {
+    const auto R = f.on_file_mesh ? m_file_meshes.at(f.file).remapper : R_reference;
+    TEUCHOS_TEST_FOR_EXCEPTION (R.is_null(), std::logic_error,
+        "Error! The mesh changed, but there is no remapper from the reference mesh for time series field '"
+        << f.name << "'.\n");
+    checkOutside(f);
     f.series->setRemapper(R);
     f.values = Thyra::createMembers(R->targetSpace(),f.series->numComponents());
     // The values in the mesh are no longer those last stored: the next update stores them
