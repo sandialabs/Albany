@@ -150,6 +150,21 @@ if (ALBANY_OMEGAH)
       add_test(${testName} ${SerialAlbany.exe} input_fo_box_transient_omegah_refine_forcing_series.yaml)
       set_tests_properties(${testName}  PROPERTIES
         LABELS "LandIce;Forward;Omega_h;Adaptation" FIXTURES_REQUIRED BoxForcingSeriesLinear)
+
+      # The same forcing on a mesh of its own (a grid of triangles, 'Source Mesh: File'): the
+      # snapshots are remapped from the grid at setup and after each refinement. This is exact
+      # for this forcing too, so the response must be the same.
+      add_test(NAME ${testNameRoot}_Box_Forcing_Series_Linear_File_Mesh_Setup
+               COMMAND make_box_forcing_series 2 2 40.0 40.0 linear_file_mesh)
+      set_tests_properties(${testNameRoot}_Box_Forcing_Series_Linear_File_Mesh_Setup
+                           PROPERTIES LABELS "LandIce;Omega_h" FIXTURES_SETUP BoxForcingSeriesLinearFileMesh)
+
+      set (testName ${testNameRoot}_Box_Transient_Omega_h_Refine_Forcing_File_Mesh)
+      configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_fo_box_transient_omegah_refine_forcing_file_mesh.yaml
+                     ${CMAKE_CURRENT_BINARY_DIR}/input_fo_box_transient_omegah_refine_forcing_file_mesh.yaml)
+      add_test(${testName} ${SerialAlbany.exe} input_fo_box_transient_omegah_refine_forcing_file_mesh.yaml)
+      set_tests_properties(${testName}  PROPERTIES
+        LABELS "LandIce;Forward;Omega_h;Adaptation" FIXTURES_REQUIRED BoxForcingSeriesLinearFileMesh)
     endif()
   endif()
 
@@ -334,7 +349,9 @@ IF(NOT Kokkos_ENABLE_CUDA)
   # The same test, with the forcing read from time series in Exodus files: linear interpolation,
   # a periodic record (with file times in days) and clamping past the record. The series give the
   # same forcing at the times the model is evaluated, so the responses must match the test above.
-  # The files are written by make_mismip_forcing_series, from the nodes of the mesh.
+  # The files are written by make_mismip_forcing_series, from the nodes of the mesh. With STK
+  # search, also from files on meshes of their own ('Source Mesh: File'): a coarser grid of
+  # triangles, and a renumbered copy of the mesh.
   if (ALBANY_EXODUS)
     add_executable(make_mismip_forcing_series make_mismip_forcing_series.cpp)
     target_link_libraries(make_mismip_forcing_series PRIVATE albanyLib)
@@ -343,7 +360,11 @@ IF(NOT Kokkos_ENABLE_CUDA)
     set_tests_properties(${testNameRoot}_MISMIP_Forcing_Series_Setup
                          PROPERTIES LABELS "LandIce" FIXTURES_SETUP MismipForcingSeries)
 
-    foreach (variant IN ITEMS series series_periodic series_clamp)
+    set (mismip_series_variants series series_periodic series_clamp)
+    if (ALBANY_STK_SEARCH)
+      list (APPEND mismip_series_variants series_file_mesh series_renumbered)
+    endif()
+    foreach (variant IN LISTS mismip_series_variants)
       set (testName ${testNameRoot}_MISMIP_Transient_2d_Impl_${variant})
       configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_mismip_transient_2d_${variant}.yaml
                       ${CMAKE_CURRENT_BINARY_DIR}/input_mismip_transient_2d_${variant}.yaml)
