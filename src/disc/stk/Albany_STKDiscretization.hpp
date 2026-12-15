@@ -55,28 +55,28 @@ public:
 
   //! Get Node set lists (typedef in Albany_AbstractDiscretization.hpp)
   const NodeSetList&
-  getNodeSets() const
+  getNodeSets() const override
   {
     return nodeSets;
   }
   const NodeSetGIDsList&
-  getNodeSetGIDs() const
+  getNodeSetGIDs() const override
   {
     return nodeSetGIDs;
   }
   const NodeSetCoordList&
-  getNodeSetCoords() const
+  getNodeSetCoords() const override
   {
     return nodeSetCoords;
   }
 
   //! Retrieve coordinate vector (num_used_nodes * 3)
   const Teuchos::ArrayRCP<double>&
-  getCoordinates() const;
+  getCoordinates() const override;
 
   //! Print the coordinates for debugging
   void
-  printCoords() const;
+  printCoords() const override;
 
   // Retrieve mesh struct
   Teuchos::RCP<AbstractSTKMeshStruct>
@@ -85,21 +85,21 @@ public:
     return stkMeshStruct;
   }
   Teuchos::RCP<AbstractMeshStruct>
-  getMeshStruct() const
+  getMeshStruct() const override
   {
     return stkMeshStruct;
   }
 
   //! Flag if solution has a restart values -- used in Init Cond
   bool
-  hasRestartSolution() const
+  hasRestartSolution() const override
   {
     return stkMeshStruct->hasRestartSolution();
   }
 
   //! If restarting, convenience function to return restart data time
   double
-  restartDataTime() const
+  restartDataTime() const override
   {
     return stkMeshStruct->restartDataTime();
   }
@@ -107,7 +107,7 @@ public:
   //! After mesh modification, need to update the element connectivity and nodal
   //! coordinates
   void
-  updateMesh();
+  updateMesh() override;
 
   //! Function that transforms an STK mesh of a unit cube (for LandIce problems)
   void
@@ -115,7 +115,7 @@ public:
 
   //! Get number of spatial dimensions
   int
-  getNumDim() const
+  getNumDim() const override
   {
     return stkMeshStruct->numDim;
   }
@@ -142,46 +142,46 @@ public:
   // --- Get/set solution/residual/field vectors to/from mesh --- //
 
   Teuchos::RCP<Thyra_Vector>
-  getSolutionField(const bool overlapped = false) const;
+  getSolutionField(const bool overlapped = false) const override;
 
   void
-  getSolutionMV(Thyra_MultiVector& result, bool overlapped) const;
+  getSolutionMV(Thyra_MultiVector& result, bool overlapped) const override;
 
   void
-  getSolutionDxDp (Thyra_MultiVector& result, bool overlapped) const;
+  getSolutionDxDp (Thyra_MultiVector& result, bool overlapped) const override;
 
   void
-  getField(Thyra_Vector& field_vector, const std::string& field_name) const;
+  getField(Thyra_Vector& field_vector, const std::string& field_name) const override;
   void
   setField(
       const Thyra_Vector& field_vector,
       const std::string&  field_name,
-      const bool          overlapped = false);
+      const bool          overlapped = false) override;
 
   //! Write the solution to the mesh database.
   void
   writeSolutionToMeshDatabase(
       const Thyra_Vector& solution,
       const Teuchos::RCP<const Thyra_MultiVector>& solution_dxdp,
-      const bool overlapped);
+      const bool overlapped) override;
   void
   writeSolutionToMeshDatabase(
       const Thyra_Vector& solution,
       const Teuchos::RCP<const Thyra_MultiVector>& solution_dxdp,
       const Thyra_Vector& solution_dot,
-      const bool overlapped);
+      const bool overlapped) override;
   void
   writeSolutionToMeshDatabase(
       const Thyra_Vector& solution,
       const Teuchos::RCP<const Thyra_MultiVector>& solution_dxdp,
       const Thyra_Vector& solution_dot,
       const Thyra_Vector& solution_dotdot,
-      const bool overlapped);
+      const bool overlapped) override;
   void
   writeSolutionMVToMeshDatabase(
       const Thyra_MultiVector& solution,
       const Teuchos::RCP<const Thyra_MultiVector>& solution_dxdp,
-      const bool overlapped);
+      const bool overlapped) override;
 
   //! Write the solution to file. Must call writeSolution first.
   void
@@ -193,7 +193,7 @@ public:
   checkForAdaptationImpl (const Teuchos::RCP<const Thyra_Vector>& solution,
                           const Teuchos::RCP<const Thyra_Vector>& solution_dot,
                           const Teuchos::RCP<const Thyra_Vector>& solution_dotdot,
-                          const Teuchos::RCP<const Thyra_MultiVector>& dxdp);
+                          const Teuchos::RCP<const Thyra_MultiVector>& dxdp) override;
 
   void adapt (const Teuchos::RCP<AdaptationData>& adaptData) override;
 
@@ -205,7 +205,7 @@ public:
     */
   void addCellField(const std::string & fieldName,const std::string & blockId);
 
-  void setFieldData();
+  void setFieldData() override;
 
   Teuchos::RCP<AbstractSTKFieldContainer> getSolutionFieldContainer() {
     return solutionFieldContainer;
