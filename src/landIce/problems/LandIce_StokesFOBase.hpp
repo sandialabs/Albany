@@ -93,14 +93,14 @@ public:
   using IReq = InterpolationRequest;
 
   //! Return number of spatial dimensions
-  int spatialDimension() const { return numDim; }
+  int spatialDimension() const override { return numDim; }
 
   //! Get boolean telling code if SDBCs are utilized
-  bool useSDBCs() const {return use_sdbcs_; }
+  bool useSDBCs() const override {return use_sdbcs_; }
 
   //! Build the PDE instantiations, boundary conditions, and initial solution
   void buildProblem (Teuchos::ArrayRCP<Teuchos::RCP<Albany::MeshSpecsStruct> >  meshSpecs,
-                     Albany::StateManager& stateMgr);
+                     Albany::StateManager& stateMgr) override;
 
   std::vector<std::pair<std::string,int>> getSolutionComponents() const override;
 
