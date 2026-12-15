@@ -24,10 +24,10 @@
 //    exactly, a renumbered copy of the basal mesh gives the same values as the basal mesh's own
 //    file, and basal nodes outside the file's mesh get the values of its closest point (or an
 //    error, with 'Outside Policy: Error')
-//  - (Omega_h basal mesh, with STK search) 'Reference Mesh Output' writes fields of the adapted
+//  - (Omega_h basal mesh) 'Reference Mesh Output' writes fields of the adapted
 //    basal mesh on the reference mesh: in Exodus, exact for fields linear in x and y, and read back
 //    as a time series; in VTK, every 'Write Interval'-th output
-//  - (Omega_h basal mesh, with STK search) after an adaptation, the inputs are remapped from the
+//  - (Omega_h basal mesh) after an adaptation, the inputs are remapped from the
 //    reference mesh: 'Null Adapt' gives the same values, and after 'Refine Only' the fields linear
 //    in x and y (static, from expressions in t, and from a time series on the basal mesh or on a
 //    grid of its own) are exact on the new nodes
@@ -709,7 +709,8 @@ TEUCHOS_UNIT_TEST (TimeDependentInputs, SourceMeshFile)
 }
 #endif
 
-#if defined(ALBANY_OMEGAH) && defined(ALBANY_STK_SEARCH)
+#ifdef ALBANY_OMEGAH
+// NOTE: Albany with Omega_h has STK search (CMake requires it)
 TEUCHOS_UNIT_TEST (TimeDependentInputs, Adaptation)
 {
   using namespace Albany;
@@ -1009,17 +1010,5 @@ TEUCHOS_UNIT_TEST (TimeDependentInputs, ReferenceMeshOutput)
   TEST_THROW (create_disc(comm,"Omegah",{},with_output(set("Format","NetCDF"))),std::logic_error);
   TEST_THROW (create_disc(comm,"Omegah",{},with_output(set("Fromat","VTK"))),std::logic_error);
   TEST_THROW (create_disc(comm,"Omegah",{},with_output(set("File Name",""))),std::logic_error);
-}
-#elif defined(ALBANY_OMEGAH)
-TEUCHOS_UNIT_TEST (TimeDependentInputs, AdaptationNeedsStkSearch)
-{
-  // Without STK search, the inputs can't be remapped from the reference mesh after an adaptation
-  auto comm = Albany::getDefaultComm();
-  auto adaptive = [](Teuchos::ParameterList& basal) {
-    auto& adapt_params = basal.sublist("Mesh Adaptivity");
-    adapt_params.set<std::string>("Type","Test");
-    adapt_params.set<bool>("Refine Only",true);
-  };
-  TEST_THROW (create_disc(comm,"Omegah",{},adaptive),std::logic_error);
 }
 #endif

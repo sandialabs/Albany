@@ -91,8 +91,7 @@ std::vector<std::string> componentNames (const std::string& name, const int ncom
 OmegahReferenceOutput::
 OmegahReferenceOutput (const Teuchos::ParameterList& params,
                        const Teuchos::RCP<Omega_h::Mesh>& mesh,
-                       const Teuchos::RCP<const Teuchos_Comm>& comm,
-                       const bool adaptive)
+                       const Teuchos::RCP<const Teuchos_Comm>& comm)
  : m_mesh (mesh)
  , m_comm (comm)
 {
@@ -139,15 +138,6 @@ OmegahReferenceOutput (const Teuchos::ParameterList& params,
   m_interval = params.isParameter("Write Interval") ? params.get<int>("Write Interval") : 1;
   TEUCHOS_TEST_FOR_EXCEPTION (m_interval<1, Teuchos::Exceptions::InvalidParameterValue,
       "Error! The 'Write Interval' of 'Reference Mesh Output' must be at least 1.\n");
-
-#ifdef ALBANY_STK_SEARCH
-  (void) adaptive;
-#else
-  TEUCHOS_TEST_FOR_EXCEPTION (adaptive, std::logic_error,
-      "Error! 'Reference Mesh Output' with mesh adaptation needs Albany built with STK search\n"
-      "  (Trilinos_ENABLE_STKSearch=ON), to interpolate the fields of the adapted mesh at the\n"
-      "  vertices of the reference mesh.\n");
-#endif
 }
 
 void OmegahReferenceOutput::
@@ -176,7 +166,6 @@ meshChanged ()
 void OmegahReferenceOutput::
 buildRemapper ()
 {
-#ifdef ALBANY_STK_SEARCH
   // The weights of the owned reference vertices in the current mesh
   const auto mpi_comm = getMpiCommFromTeuchosComm(m_comm);
   const auto source  = omegahRemapSource(*m_mesh);
@@ -191,10 +180,6 @@ buildRemapper ()
     std::cout << "WARNING! " << counts.outside << " vertices of the reference mesh are outside the current mesh:\n"
               << "         'Reference Mesh Output' gives them the values of the closest point of the current mesh.\n";
   }
-#else
-  TEUCHOS_TEST_FOR_EXCEPTION (true, std::logic_error,
-      "Error! 'Reference Mesh Output' after a mesh adaptation needs Albany built with STK search.\n");
-#endif
 }
 
 Teuchos::RCP<Thyra_MultiVector> OmegahReferenceOutput::

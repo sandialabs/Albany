@@ -182,11 +182,10 @@ repeated adaptations, and time series keep their snapshots on the reference mesh
 `Remap From Reference` or `Interpolate From Previous`. Time-dependent fields must be
 remapped from the reference. Only nodal fields are remapped from the reference mesh.
 
-Interpolating from the reference mesh (or from a file's mesh) needs Albany built with STK search
-(`Trilinos_ENABLE_STKSearch=ON`, which defines `ALBANY_STK_SEARCH`). Without it, a mesh with
-`Mesh Adaptivity` on and fields remapped from the reference is an error (static inputs can
-use `Transfer On Adaptation: Interpolate From Previous` instead), and so is
-`Source Mesh: File`.
+The interpolation weights come from STK search (the `STKSearch` subpackage of Trilinos, which
+defines `ALBANY_STK_SEARCH`). Albany with Omega_h (`ENABLE_OMEGAH`) requires it: the
+configuration stops if Trilinos doesn't have it (`Trilinos_ENABLE_STKSearch=ON`, or all of STK).
+Without Omega_h, it is optional, and only `Source Mesh: File` needs it.
 
 The reference mesh should be at least as fine as the adapted meshes: where the adapted mesh
 is finer, the input fields still have the reference resolution. After each adaptation,
@@ -220,7 +219,7 @@ basalside:
   and the other nodal fields), the `solution` and, on the basal mesh of an extruded mesh, the
   fields of each level of the solution, as in the native VTK output (e.g., `Velocity_level0`).
 - After an adaptation, they are interpolated at the vertices of the reference mesh (P1
-  interpolation from the current mesh, rebuilt after each adaptation, which needs STK search);
+  interpolation from the current mesh, rebuilt after each adaptation);
   before the first one, they are copied. Where the current mesh is finer than the reference
   mesh, the output loses the detail. Integrated quantities are better computed as responses on
   the current mesh.
@@ -241,8 +240,9 @@ Examples: `input_fo_box_transient_omegah_refine_forcing_expr.yaml` (VTK) and
 ## Limitations
 
 - Time series need Albany built with the Exodus library (SEACASExodus in Trilinos). They work
-  on STK meshes and on Omega_h meshes (with mesh adaptation, if Albany has STK search).
-- `Source Mesh: File` needs STK search, a file's mesh of triangles and a 2d simulation mesh.
+  on STK meshes and on Omega_h meshes, with or without mesh adaptation.
+- `Source Mesh: File` needs STK search (always there with Omega_h), a file's mesh of triangles
+  and a 2d simulation mesh.
 - Only nodal fields (`Node Scalar`, `Node Vector`). Layered fields and quadrature-point
   fields are not supported.
 - Fields that are used only when the mesh is built cannot change in time: the thickness

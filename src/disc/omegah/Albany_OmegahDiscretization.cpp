@@ -172,7 +172,7 @@ OmegahDiscretization (const Teuchos::RCP<Teuchos::ParameterList>& discParams,
   vtkOutputInterval = discParams->get<int>("VTK Write Interval", 1);
   if (discParams->isSublist("Reference Mesh Output")) {
     m_reference_output = Teuchos::rcp(new OmegahReferenceOutput(discParams->sublist("Reference Mesh Output"),
-                                                                mesh->getOmegahMesh(),comm,mesh->isAdaptive()));
+                                                                mesh->getOmegahMesh(),comm));
   }
 
   if (neq>0) {

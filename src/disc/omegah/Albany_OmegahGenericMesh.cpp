@@ -8,11 +8,9 @@
 #include "Albany_Gather.hpp"
 #include "Albany_StringUtils.hpp"
 #include "Albany_config.h"
-#ifdef ALBANY_STK_SEARCH
 #include "Albany_CommUtils.hpp"
 #include "Albany_CrsFieldRemapper.hpp"
 #include "Albany_OmegahRemapGeometry.hpp"
-#endif
 
 #include <Omega_h_for.hpp>        // for Omega_h::parallel_for
 #include <Omega_h_build.hpp>      // for Omega_h::build_box
@@ -960,28 +958,7 @@ loadRequiredInputFields (const Teuchos::RCP<const Teuchos_Comm>& comm,
   // Some of these fields may change in time
   addTimeDependentInputs(comm,req_fields_info);
 
-#ifndef ALBANY_STK_SEARCH
-  TEUCHOS_TEST_FOR_EXCEPTION (isAdaptive() and not m_remapped_from_reference.empty(), std::logic_error,
-      "Error! With mesh adaptation, these input fields are remapped from the reference mesh (the mesh\n"
-      "  before any adaptation): " << util::join(m_remapped_from_reference,", ") << ".\n"
-      "  This needs Albany built with STK search (Trilinos_ENABLE_STKSearch=ON). Static inputs can be\n"
-      "  interpolated from the previous mesh instead, with 'Transfer On Adaptation: Interpolate From\n"
-      "  Previous' in their sublist; time-dependent inputs can't.\n");
-#endif
-
   *out << "[OmegahGenericMesh] Processing field requirements...done!\n";
-}
-
-bool OmegahGenericMesh::
-isAdaptive () const
-{
-  // NOTE: for an extruded mesh, m_params is the basal mesh's sublist, which holds its
-  //       'Mesh Adaptivity' (see getAdaptParams in Albany_DiscretizationUtils).
-  if (not m_params->isSublist("Mesh Adaptivity")) {
-    return false;
-  }
-  const auto& adapt_params = m_params->sublist("Mesh Adaptivity");
-  return adapt_params.isType<std::string>("Type") and adapt_params.get<std::string>("Type")!="None";
 }
 
 void OmegahGenericMesh::
@@ -1047,7 +1024,6 @@ captureReference ()
     return;
   }
 
-#ifdef ALBANY_STK_SEARCH
   m_reference = Teuchos::rcp(new Reference());
   m_reference->geometry = omegahRemapSource(*m_mesh);
   m_reference->nodes_vs = ownedNodesSpace();
@@ -1059,11 +1035,6 @@ captureReference ()
     }
     m_reference->static_fields[name] = m_field_accessor->getFieldOnMesh(name,0,m_reference->nodes_vs);
   }
-#else
-  // loadRequiredInputFields checked this already
-  TEUCHOS_TEST_FOR_EXCEPTION (true, std::logic_error,
-      "Error! Remapping input fields from the reference mesh needs Albany built with STK search.\n");
-#endif
 }
 
 void OmegahGenericMesh::
@@ -1073,7 +1044,6 @@ remapFieldsFromReference ()
     return;
   }
 
-#ifdef ALBANY_STK_SEARCH
   auto out = Teuchos::fancyOStream(Teuchos::rcpFromRef(std::cout));
   out->setProcRankAndSize(m_comm->getRank(), m_comm->getSize());
   out->setOutputToRootOnly(0);
@@ -1166,7 +1136,6 @@ remapFieldsFromReference ()
            << "  ('Finer Than Reference Ratio' sets the ratio, 'Warn If Finer Than Reference: false' turns this off.)\n";
     }
   }
-#endif
 }
 
 void OmegahGenericMesh::
@@ -1223,17 +1192,8 @@ addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
 
     // The snapshots of a time series are scattered once onto the owned vertices of the mesh
     // (or remapped from the file's own mesh, with 'Source Mesh: File'). After an adaptation,
-    // they are interpolated from this (reference) mesh (or from the file's mesh), which needs
-    // STK search.
-#ifdef ALBANY_STK_SEARCH
+    // they are interpolated from this (reference) mesh (or from the file's mesh).
     access.supports_time_series = true;
-#else
-    access.supports_time_series = not isAdaptive();
-    access.no_time_series_reason =
-        "mesh adaptation is on ('Mesh Adaptivity' with a 'Type' other than 'None'), and\n"
-        "  remapping the stored snapshots onto the adapted mesh needs Albany built with STK search\n"
-        "  (Trilinos_ENABLE_STKSearch=ON).";
-#endif
     m_td_inputs = Teuchos::rcp(new TimeDependentInputManager(access));
   }
 

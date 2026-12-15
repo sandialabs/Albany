@@ -266,7 +266,8 @@ ELSE()
   SET(ALBANY_STK_EXPR_EVAL FALSE)
 ENDIF()
 
-#set optional dependency on STKSearch, for the interpolation weights between meshes
+#set dependency on STKSearch, for the interpolation weights between meshes (optional, but required
+#with Omega_h, see below)
 #(RemapBuilder: remapping input fields onto adapted meshes, or from the mesh of a file)
 LIST(FIND Trilinos_PACKAGE_LIST STKSearch STKSearch_List_ID)
 IF (STKSearch_List_ID GREATER -1)
@@ -750,6 +751,14 @@ ENDIF()
 # Omega_h
 OPTION(ENABLE_OMEGAH "Flag to turn on the Omega_h mesh interface" OFF)
 IF (ENABLE_OMEGAH)
+  # After a mesh adaptation, the input fields are interpolated from the reference mesh, with the
+  # interpolation weights of STK search (see src/disc/Albany_RemapBuilder.hpp)
+  IF (NOT ALBANY_STK_SEARCH)
+    MESSAGE(FATAL_ERROR
+      "The Omega_h mesh interface requires Trilinos with the STKSearch subpackage, to interpolate \
+      input fields after a mesh adaptation. Reconfigure Trilinos with -DTrilinos_ENABLE_STKSearch=ON \
+      (or with all of STK), or Albany with -DENABLE_OMEGAH=OFF.")
+  ENDIF()
   MESSAGE("-- Omega_h mesh interface    Enabled.")
   SET(ALBANY_OMEGAH TRUE)
   include (GetOrInstallOmegah)

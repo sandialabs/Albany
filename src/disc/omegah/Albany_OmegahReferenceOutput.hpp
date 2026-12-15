@@ -54,12 +54,10 @@ class CombineAndScatterManager;
 class OmegahReferenceOutput
 {
 public:
-  // mesh: the current mesh (adapted in place); params: the 'Reference Mesh Output' sublist.
-  // adaptive: whether the mesh can be adapted (the remap after an adaptation needs STK search).
+  // mesh: the current mesh (adapted in place); params: the 'Reference Mesh Output' sublist
   OmegahReferenceOutput (const Teuchos::ParameterList& params,
                          const Teuchos::RCP<Omega_h::Mesh>& mesh,
-                         const Teuchos::RCP<const Teuchos_Comm>& comm,
-                         const bool adaptive);
+                         const Teuchos::RCP<const Teuchos_Comm>& comm);
 
   // Keep the reference mesh. Call before the mesh changes for the first time; later calls do
   // nothing. Collective.

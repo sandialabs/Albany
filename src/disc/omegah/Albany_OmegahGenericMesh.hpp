@@ -72,10 +72,7 @@ public:
   void updateWorksetSize ();
 
   // ---------- Input fields and mesh adaptation ---------- //
-
-  // Whether 'Mesh Adaptivity' is on for this mesh
-  bool isAdaptive () const;
-
+  //
   // After an adaptation, an input field from 'Required Fields Info' gets its values either
   //  - from the reference mesh (the mesh as loaded, before any adaptation): the data on the
   //    reference mesh is interpolated at the vertices of the adapted mesh (P1 interpolation,
