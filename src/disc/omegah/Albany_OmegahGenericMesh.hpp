@@ -93,6 +93,15 @@ protected:
   void loadRequiredInputFields (const Teuchos::RCP<const Teuchos_Comm>& comm,
                                 Teuchos::ParameterList& req_fields_info) override;
 
+  // Store the values of an input field on the owned entities, and sync the ghosts
+  void setInputFieldOnMesh (const std::string& fname,
+                            const int ent_dim,
+                            const Teuchos::RCP<const Thyra_MultiVector>& field_mv);
+
+  // Add the time-dependent inputs of req_fields_info (if any) to the manager of this mesh
+  void addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
+                               const Teuchos::ParameterList& req_fields_info);
+
   Teuchos::RCP<Teuchos::ParameterList> m_params;
 
   Teuchos::RCP<Omega_h::Mesh>  m_mesh;

@@ -17,6 +17,7 @@
 #include "Teuchos_ArrayRCP.hpp"
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -215,6 +216,8 @@ fillField (const std::string& field_name,
            const Teuchos::RCP<Teuchos::FancyOStream> out,
            std::vector<double>& norm_layers_coords);
 
+// Compute a field from its 'Field Expression'. Time-dependent fields are evaluated at time t;
+// other fields have no t, and their expressions can use 't' only as one of their parameters.
 Teuchos::RCP<Thyra_MultiVector>
 computeField (const std::string& field_name,
               const Teuchos::ParameterList& field_params,
@@ -223,7 +226,8 @@ computeField (const std::string& field_name,
               const Kokkos::View<double**,typename DeviceView1d<double>::memory_space>& z,
               const Teuchos::RCP<const Thyra_VectorSpace>& entities_vs,
               bool nodal, bool scalar, bool layered,
-              const Teuchos::RCP<Teuchos::FancyOStream>& out);
+              const Teuchos::RCP<Teuchos::FancyOStream>& out,
+              const std::optional<double>& t = std::nullopt);
 
 // The 'Mesh Adaptivity' sublist of the discretization parameters. For extruded
 // meshes, adaptation is driven by the basal side discretization, so the sublist
