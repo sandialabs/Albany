@@ -12,6 +12,9 @@
 //  - the mesh check: a different node count, different ids, moved nodes and renumbered nodes
 //    are errors (on all ranks); moves within the tolerance are not
 //  - missing variables and files are errors on all ranks
+//  - on the file's own mesh ('Source Mesh: File'): the values are read on the file's nodes,
+//    split over the ranks in contiguous blocks (GID = position in the file), and each triangle
+//    of the file is in the geometry of exactly one rank; a file without triangles is an error
 
 #include "Albany_UnitTestSession.hpp"
 #include "Albany_CommUtils.hpp"
@@ -20,6 +23,8 @@
 #include "Albany_ThyraUtils.hpp"
 
 #include <Teuchos_UnitTestHarness.hpp>
+
+#include <Teuchos_CommHelpers.hpp>
 
 #include <cmath>
 #include <functional>
@@ -247,4 +252,102 @@ TEUCHOS_UNIT_TEST (ExodusTimeSeriesReader, NodeCount)
   TEST_ASSERT (throws_with([&]() {
       ExodusFileNodes nodes(file_name(*comm,"exo_ts_count"),mesh.vs,mesh.x,mesh.y,mesh.z,1e-6,comm);
     },"number of nodes in the file: 13",out));
+}
+
+TEUCHOS_UNIT_TEST (ExodusTimeSeriesReader, FileMesh)
+{
+  auto comm = getDefaultComm();
+  const std::string file = file_name(*comm,"exo_ts_file_mesh");
+
+  // A 4x3 grid of [0,2]x[0,1] in triangles, with the nodes listed in another order than the
+  // grid's: position p holds grid node (7*p)%20
+  constexpr int nx = 4, ny = 3, nn = (nx+1)*(ny+1);
+  auto grid_node = [](const int p) { return (7*p)%nn; };
+  auto x_of = [&](const int p) { return 2.0*(grid_node(p)%(nx+1))/nx; };
+  auto y_of = [&](const int p) { return 1.0*(grid_node(p)/(nx+1))/ny; };
+  std::vector<int64_t> triangles;
+  {
+    std::vector<int64_t> pos(nn);
+    for (int p=0; p<nn; ++p) {
+      pos[grid_node(p)] = p;
+    }
+    for (int j=0; j<ny; ++j) {
+      for (int i=0; i<nx; ++i) {
+        const auto a = pos[j*(nx+1)+i], b = pos[j*(nx+1)+i+1];
+        const auto c = pos[(j+1)*(nx+1)+i+1], d = pos[(j+1)*(nx+1)+i];
+        triangles.insert(triangles.end(),{a,b,c, a,c,d});
+      }
+    }
+  }
+  const int num_tris = triangles.size()/3;
+  if (comm->getRank()==0) {
+    std::vector<int64_t> ids;
+    std::vector<double> x, y;
+    for (int p=0; p<nn; ++p) {
+      ids.push_back(1000+3*p);
+      x.push_back(x_of(p));
+      y.push_back(y_of(p));
+    }
+    std::vector<std::vector<std::vector<double>>> values(times.size(),std::vector<std::vector<double>>(1));
+    for (std::size_t k=0; k<times.size(); ++k) {
+      for (int p=0; p<nn; ++p) {
+        values[k][0].push_back(smb(x[p],y[p],times[k]));
+      }
+    }
+    exodus::writeNodalTimeSeries(file,2,ids,x,y,{},times,{"smb"},values,triangles);
+  }
+  comm->barrier();
+
+  auto nodes = Teuchos::rcp(new ExodusFileNodes(file,comm));
+  TEST_ASSERT (nodes->onFileMesh());
+  TEST_COMPARE_ARRAYS (nodes->fileTimes(),times);
+
+  // The values: all the file's nodes, once, in contiguous blocks
+  const auto vs = nodes->valuesSpace();
+  TEST_EQUALITY (vs->dim(),nn);
+  TEST_ASSERT (isOneToOne(vs));
+  const auto gids = getGlobalElements(vs);
+  for (int i=1; i<gids.size(); ++i) {
+    TEST_EQUALITY (gids[i],gids[i-1]+1);
+  }
+
+  // The triangles: each on one rank, with the file's nodes and coordinates
+  const auto& geom = nodes->fileMeshGeometry();
+  TEST_EQUALITY (geom.dim,2);
+  int num_local = geom.elem_gids.size(), num_global = 0;
+  Teuchos::reduceAll(*comm,Teuchos::REDUCE_SUM,num_local,Teuchos::outArg(num_global));
+  TEST_EQUALITY (num_global,num_tris);
+  for (std::size_t ie=0; ie<geom.elem_gids.size(); ++ie) {
+    const auto e = geom.elem_gids[ie];
+    for (int v=0; v<3; ++v) {
+      const int lv = geom.elem_verts[3*ie+v];
+      const auto p = geom.vert_gids[lv];
+      TEST_EQUALITY (p,triangles[3*e+v]);
+      TEST_EQUALITY (geom.coords[2*lv],x_of(p));
+      TEST_EQUALITY (geom.coords[2*lv+1],y_of(p));
+    }
+  }
+
+  // The values read, on the file's nodes
+  ExodusTimeSeriesReader reader(nodes,"smb",1);
+  TEST_ASSERT (reader.sourceSpace()==vs);
+  auto values = Thyra::createMembers(vs,1);
+  for (std::size_t k=0; k<times.size(); ++k) {
+    reader.read(k,*values);
+    const auto data = getLocalData(*values);
+    for (int i=0; i<gids.size(); ++i) {
+      TEST_FLOATING_EQUALITY (data[0][i],smb(x_of(gids[i]),y_of(gids[i]),times[k]),1e-14);
+    }
+  }
+
+  // On the simulation mesh there is no file mesh
+  auto mesh = create_mesh(comm);
+  write_file(*comm,file_name(*comm,"exo_ts_same_mesh"));
+  ExodusFileNodes same_nodes(file_name(*comm,"exo_ts_same_mesh"),mesh.vs,mesh.x,mesh.y,mesh.z,1e-6,comm);
+  TEST_ASSERT (not same_nodes.onFileMesh());
+  TEST_THROW (same_nodes.fileMeshGeometry(),std::logic_error);
+
+  // A file without triangles, and a missing file, are errors on all ranks
+  TEST_ASSERT (throws_with([&]() { ExodusFileNodes n(file_name(*comm,"exo_ts_same_mesh"),comm); },"no elements",out));
+  TEST_ASSERT (throws_with([&]() { ExodusFileNodes n(file_name(*comm,"exo_ts_does_not_exist"),comm); },"Could not open",out));
 }

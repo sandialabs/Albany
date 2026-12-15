@@ -318,10 +318,12 @@ list (APPEND HEADERS
 if (ALBANY_EXODUS)
   list (APPEND SOURCES
     disc/Albany_ExodusNodalIO.cpp
+    disc/Albany_ExodusRemapGeometry.cpp
     disc/Albany_ExodusTimeSeriesReader.cpp
   )
   list (APPEND HEADERS
     disc/Albany_ExodusNodalIO.hpp
+    disc/Albany_ExodusRemapGeometry.hpp
     disc/Albany_ExodusTimeSeriesReader.hpp
   )
 endif()

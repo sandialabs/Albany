@@ -6,7 +6,9 @@
 
 #include "Albany_ExodusTimeSeriesReader.hpp"
 
+#include "Albany_CommUtils.hpp"
 #include "Albany_ExodusNodalIO.hpp"
+#include "Albany_ExodusRemapGeometry.hpp"
 #include "Albany_Gather.hpp"
 #include "Albany_ThyraUtils.hpp"
 
@@ -87,8 +89,9 @@ void onRoot (const Teuchos_Comm& comm, const std::function<void()>& f)
 }
 
 std::string remapHint () {
-  return "  The fields of a file can be read only on the mesh the file was written on (same nodes, ids and\n"
-         "  coordinates). Remapping from the file's own mesh ('Source Mesh: File') is not available yet.\n";
+  return "  With 'Source Mesh: Same' (the default), the file must be on the simulation mesh (same nodes, ids\n"
+         "  and coordinates). To remap the fields from the file's own mesh (triangles) instead, set\n"
+         "  'Source Mesh: File' in the 'Time Series' sublist.\n";
 }
 
 } // anonymous namespace
@@ -228,6 +231,57 @@ ExodusFileNodes (const std::string& file_name,
       "  - largest distance along a coordinate: " << max_dev << "\n"
       "  - tolerance: " << tol << " (" << rel_tol << " times the mesh's bounding-box diagonal, " << diag << ")\n"
       << remapHint());
+}
+
+ExodusFileNodes::
+ExodusFileNodes (const std::string& file_name,
+                 const Teuchos::RCP<const Teuchos_Comm>& comm)
+ : m_file_name (file_name)
+ , m_comm (comm)
+ , m_on_file_mesh (true)
+{
+  TEUCHOS_TEST_FOR_EXCEPTION (comm.is_null(), std::invalid_argument,
+      "Error! ExodusFileNodes needs a valid comm.\n");
+
+  // Rank 0 reads the number of nodes, the times and the variable names
+  exodus::NodalFileInfo info;
+  onRoot(*comm,[&]() {
+    info = exodus::readNodalFileInfo(file_name,false);
+  });
+  GO num_nodes = info.numNodes();
+  Teuchos::broadcast(*comm,0,&num_nodes);
+  m_times = info.times;
+  m_nodal_vars = info.nodal_vars;
+  broadcastDoubles(*comm,m_times);
+  broadcastStrings(*comm,m_nodal_vars);
+
+  // The triangles, for the remap (this also checks that the file has a mesh of triangles)
+  m_geometry = exodusRemapSource(file_name,getMpiCommFromTeuchosComm(comm));
+
+  // The file's nodes on rank 0, in file order, and split in contiguous blocks over the ranks
+  const GO rank = comm->getRank();
+  const GO size = comm->getSize();
+  Teuchos::Array<GO> file_gids, block_gids;
+  if (rank==0) {
+    for (GO i=0; i<num_nodes; ++i) {
+      file_gids.push_back(i);
+    }
+  }
+  for (GO i=(num_nodes*rank)/size; i<(num_nodes*(rank+1))/size; ++i) {
+    block_gids.push_back(i);
+  }
+  Teuchos::RCP<const Thyra_VectorSpace> file_vs = createVectorSpace(comm,file_gids);
+  Teuchos::RCP<const Thyra_VectorSpace> block_vs = createVectorSpace(comm,block_gids);
+  m_cas = createCombineAndScatterManager(file_vs,block_vs);
+}
+
+const remap::SimplexMeshGeometry& ExodusFileNodes::
+fileMeshGeometry () const
+{
+  TEUCHOS_TEST_FOR_EXCEPTION (not m_on_file_mesh, std::logic_error,
+      "Error! The values of the Exodus file '" << m_file_name << "' are read on the simulation mesh:\n"
+      "  there is no file mesh.\n");
+  return m_geometry;
 }
 
 void ExodusFileNodes::

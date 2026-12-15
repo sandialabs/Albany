@@ -223,6 +223,54 @@ nodalComponentNames (const std::vector<std::string>& file_vars,
   throw std::runtime_error(msg.str());
 }
 
+std::vector<int64_t> readTriangles (const std::string& file_name)
+{
+  ExodusFile f(file_name,false);
+
+  const int64_t num_nodes  = ex_inquire_int(f.id(),EX_INQ_NODES);
+  const int64_t num_blocks = ex_inquire_int(f.id(),EX_INQ_ELEM_BLK);
+  if (num_nodes<0 or num_blocks<0) {
+    fail(file_name,"Could not read the number of nodes and element blocks.");
+  }
+  std::vector<int64_t> block_ids(num_blocks);
+  if (num_blocks>0) {
+    check(ex_get_ids(f.id(),EX_ELEM_BLOCK,block_ids.data()), file_name, "Could not read the element block ids.");
+  }
+
+  std::vector<int64_t> triangles;
+  for (const auto id : block_ids) {
+    ex_block block {};
+    block.id   = id;
+    block.type = EX_ELEM_BLOCK;
+    check(ex_get_block_param(f.id(),&block), file_name,
+          "Could not read the parameters of element block " + std::to_string(id) + ".");
+    if (block.num_entry==0) {
+      continue;
+    }
+    // TRI3, TRIANGLE, TRISHELL3, ... (3 nodes, so not a 3-node bar)
+    const std::string topology = block.topology;
+    if (block.num_nodes_per_entry!=3 or lower(topology).rfind("tri",0)!=0) {
+      fail(file_name,"Element block " + std::to_string(id) + " has elements of type '" + topology + "' (" +
+                     std::to_string(block.num_nodes_per_entry) + " nodes): only triangles are supported.");
+    }
+
+    std::vector<int64_t> conn(3*block.num_entry);
+    check(ex_get_conn(f.id(),EX_ELEM_BLOCK,id,conn.data(),nullptr,nullptr), file_name,
+          "Could not read the connectivity of element block " + std::to_string(id) + ".");
+    for (const auto n : conn) {
+      if (n<1 or n>num_nodes) {
+        fail(file_name,"Element block " + std::to_string(id) + " has an invalid node (" + std::to_string(n) +
+                       "; the file has " + std::to_string(num_nodes) + " nodes).");
+      }
+      triangles.push_back(n-1);
+    }
+  }
+  if (triangles.empty()) {
+    fail(file_name,"The file has no elements: its mesh can't be used ('Source Mesh: File' needs triangles).");
+  }
+  return triangles;
+}
+
 std::vector<std::vector<double>>
 readNodalVariables (const std::string& file_name,
                     const int step,
@@ -264,12 +312,22 @@ void writeNodalTimeSeries (const std::string& file_name,
                            const std::vector<double>& z,
                            const std::vector<double>& times,
                            const std::vector<std::string>& var_names,
-                           const std::vector<std::vector<std::vector<double>>>& values)
+                           const std::vector<std::vector<std::vector<double>>>& values,
+                           const std::vector<int64_t>& triangles)
 {
   const auto num_nodes = node_ids.size();
   if (num_dim<1 or num_dim>3 or x.size()!=num_nodes or
       (num_dim>1 and y.size()!=num_nodes) or (num_dim>2 and z.size()!=num_nodes)) {
     throw std::invalid_argument("Error! Inconsistent dimension, node ids and coordinates for file '" + file_name + "'.\n");
+  }
+  const int64_t num_tris = triangles.size()/3;
+  if (triangles.size()%3!=0 or (num_tris>0 and num_dim<2)) {
+    throw std::invalid_argument("Error! Triangles need 3 nodes each and at least 2 dimensions, for file '" + file_name + "'.\n");
+  }
+  for (const auto n : triangles) {
+    if (n<0 or n>=static_cast<int64_t>(num_nodes)) {
+      throw std::invalid_argument("Error! Invalid node (" + std::to_string(n) + ") in the triangles, for file '" + file_name + "'.\n");
+    }
   }
   if (values.size()!=times.size()) {
     throw std::invalid_argument("Error! The values must have one entry per time, for file '" + file_name + "'.\n");
@@ -283,11 +341,20 @@ void writeNodalTimeSeries (const std::string& file_name,
   const int create_mode = max_id>std::numeric_limits<int32_t>::max() ? EX_ALL_INT64_DB : 0;
 
   ExodusFile f(file_name,true,create_mode);
-  check(ex_put_init(f.id(),"Albany nodal time series",num_dim,num_nodes,0,0,0,0),
+  check(ex_put_init(f.id(),"Albany nodal time series",num_dim,num_nodes,num_tris,num_tris>0 ? 1 : 0,0,0),
         file_name, "Could not write the file header.");
   check(ex_put_coord(f.id(), x.data(), num_dim>1 ? y.data() : nullptr, num_dim>2 ? z.data() : nullptr),
         file_name, "Could not write the node coordinates.");
   check(ex_put_id_map(f.id(),EX_NODE_MAP,node_ids.data()), file_name, "Could not write the node id map.");
+
+  if (num_tris>0) {
+    check(ex_put_block(f.id(),EX_ELEM_BLOCK,1,"TRI3",num_tris,3,0,0,0), file_name, "Could not write the element block.");
+    std::vector<int64_t> conn(triangles);
+    for (auto& n : conn) {
+      n += 1;
+    }
+    check(ex_put_conn(f.id(),EX_ELEM_BLOCK,1,conn.data(),nullptr,nullptr), file_name, "Could not write the triangles.");
+  }
 
   const int num_vars = var_names.size();
   if (num_vars>0) {
