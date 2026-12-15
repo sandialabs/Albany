@@ -95,6 +95,14 @@ protected:
   void checkExactTimeSeries (const Teuchos::RCP<Application>& app,
                              const Teuchos::ParameterList& piroParams) const;
 
+  // Check that a transient solve with mesh adaptation doesn't compute sensitivities, and is not
+  // the forward solve of a ROL analysis (e.g., with a 'Sum Over Times' response): both need the
+  // solution space to stay the same during the time integration
+  void checkAdaptationWithSensitivities (const Teuchos::RCP<Application>& app,
+                                         const Teuchos::ParameterList& piroParams,
+                                         const Teuchos::ParameterList& problemParams,
+                                         const bool forwardMode) const;
+
   //! Before each forward time integration of the Tempus solver, solve for the algebraic dofs
   //! of the initial state of a DAE, with the current parameters (Problem->"Consistent Initial
   //! State"; on by default with the adjoint sensitivities of Tempus, which need a consistent

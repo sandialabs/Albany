@@ -140,6 +140,8 @@ with the functions in `src/disc/Albany_ExodusNodalIO.hpp`.
 - A time-dependent field cannot be a distributed parameter controlled by the solver. A
   distributed parameter that is not a solver parameter (e.g., the data of a misfit
   response, or Dirichlet data given with `prescribe Field`) is updated with the field.
+- Transient sensitivities, and transient calibrations with ROL (e.g., a `Sum Over Times`
+  response), don't work with mesh adaptation: Albany stops at setup if both are on.
 
 ## Notes for developers
 
