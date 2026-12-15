@@ -899,6 +899,11 @@ adapt (const Teuchos::RCP<AdaptationData>& adaptData)
   const auto verbose = adapt_params.get<bool>("Verbose",false);
   const auto writeVtk = adapt_params.get<bool>("Write VTK Files",false);
 
+  // Before the first adaptation, keep the mesh as loaded (the reference mesh) and the values of
+  // the input fields remapped from it after every adaptation. Omega_h must not transfer those.
+  m_mesh_struct->captureReference();
+  const auto& remapped_from_reference = m_mesh_struct->getFieldsRemappedFromReference();
+
   if( writeVtk ) {
     if (ohMesh->dim() == 1 and adapt_params.isParameter("Indicator Field Name")) {
       // indicator field tag is not set for 1d problems
@@ -923,8 +928,12 @@ adapt (const Teuchos::RCP<AdaptationData>& adaptData)
 
     Omega_h::AdaptOpts opts(&(*ohMesh));
     opts.verbosity = (verbose ? Omega_h::EACH_ADAPT : Omega_h::SILENT);
+    // NOTE: the time derivative exists only for transient problems, and Omega_h aborts if
+    //       asked to transfer a tag that is not there
     opts.xfer_opts.type_map[solution_dof_name()] = OMEGA_H_LINEAR_INTERP;
-    opts.xfer_opts.type_map[std::string(solution_dof_name())+"_dot"] = OMEGA_H_LINEAR_INTERP;
+    if (ohMesh->has_tag(Omega_h::VERT,std::string(solution_dof_name())+"_dot")) {
+      opts.xfer_opts.type_map[std::string(solution_dof_name())+"_dot"] = OMEGA_H_LINEAR_INTERP;
+    }
     while (double(nelems) < desired_nelems) {
       if (!ohMesh->has_tag(0, "metric")) {
         if(verbose && !ohMesh->comm()->rank()) {
@@ -955,15 +964,22 @@ adapt (const Teuchos::RCP<AdaptationData>& adaptData)
 
     // Omega_h only carries over the tags listed in xfer_opts; any other tag is simply
     // dropped from the adapted mesh, and would later be re-allocated zero-filled.
-    // Register every nodal field for linear interpolation, so that fields read from
-    // file at startup (ice_thickness, surface_height, ...) survive the adaptation.
+    // Register every nodal field for linear interpolation, so that it survives the adaptation,
+    // except the input fields remapped from the reference mesh afterwards (by default, the
+    // inputs: ice_thickness, surface_height, ..., and the time-dependent ones).
     // This covers the solution and its time derivatives too, since they are nodal.
     auto omegah_mfa = Teuchos::rcp_dynamic_cast<OmegahMeshFieldAccessor>(m_mesh_struct->get_field_accessor());
     for (const auto& fname : omegah_mfa->get_nodal_field_names()) {
-      opts.xfer_opts.type_map[fname] = OMEGA_H_LINEAR_INTERP;
+      if (remapped_from_reference.count(fname)==0) {
+        opts.xfer_opts.type_map[fname] = OMEGA_H_LINEAR_INTERP;
+      }
     }
+    // NOTE: the time derivative exists only for transient problems, and Omega_h aborts if
+    //       asked to transfer a tag that is not there
     opts.xfer_opts.type_map[solution_dof_name()] = OMEGA_H_LINEAR_INTERP;
-    opts.xfer_opts.type_map[std::string(solution_dof_name())+"_dot"] = OMEGA_H_LINEAR_INTERP;
+    if (ohMesh->has_tag(Omega_h::VERT,std::string(solution_dof_name())+"_dot")) {
+      opts.xfer_opts.type_map[std::string(solution_dof_name())+"_dot"] = OMEGA_H_LINEAR_INTERP;
+    }
 
     if (adapt_params.get<bool>("Null Adapt",false)) {
       // Debug knob: do not touch the mesh at all, but still run everything that follows
@@ -1039,8 +1055,12 @@ adapt (const Teuchos::RCP<AdaptationData>& adaptData)
     writeVtkFile(name, ohMesh->dim());
   }
 
+  // The tags of the remapped fields were not transferred: reset_mesh_tags zero-fills them (quietly),
+  // and then they get their values from the reference mesh, before updateMesh copies them into
+  // the element states
   auto omegah_mfa = Teuchos::rcp_dynamic_cast<OmegahMeshFieldAccessor>(m_mesh_struct->get_field_accessor());
-  omegah_mfa->reset_mesh_tags();
+  omegah_mfa->reset_mesh_tags(remapped_from_reference);
+  m_mesh_struct->remapFieldsFromReference();
   updateMesh();
   adaptCount ++;
   return;

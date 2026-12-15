@@ -611,7 +611,37 @@ void OmegahMeshFieldAccessor::syncTag (const std::string& name)
   m_mesh->set_tag(handle.ent_dim,name,Omega_h::read(handle.array));
 }
 
-void OmegahMeshFieldAccessor::reset_mesh_tags ()
+Teuchos::RCP<Thyra_MultiVector> OmegahMeshFieldAccessor::
+getFieldOnMesh (const std::string& name,
+                const int entityDim,
+                const Teuchos::RCP<const Thyra_VectorSpace>& vs) const
+{
+  TEUCHOS_TEST_FOR_EXCEPTION (not m_mesh->has_tag(entityDim,name), std::runtime_error,
+      "Error! No tag '" << name << "' on the entities of dimension " << entityDim << ".\n");
+  auto tag = m_mesh->get_tag<ST>(entityDim,name);
+  const int ncmps = tag->ncomps();
+
+  // Owned entities, in the order of the owned GIDs (as in setFieldOnMesh)
+  Omega_h::HostRead<Omega_h::LO> owned_positions (Omega_h::collect_marked(m_mesh->owned(entityDim)));
+  Omega_h::HostRead<ST> tag_h (tag->array());
+  const int nowned = owned_positions.size();
+  TEUCHOS_TEST_FOR_EXCEPTION (nowned!=getLocalSubdim(vs), std::logic_error,
+      "Error! The space does not match the owned entities of the mesh.\n"
+      "  - tag name: " << name << "\n"
+      "  - owned entities: " << nowned << "\n"
+      "  - local size of the space: " << getLocalSubdim(vs) << "\n");
+
+  auto mv = Thyra::createMembers(vs,ncmps);
+  auto data = getNonconstLocalData(*mv);
+  for (int i=0; i<nowned; ++i) {
+    for (int c=0; c<ncmps; ++c) {
+      data[c][i] = tag_h[owned_positions[i]*ncmps + c];
+    }
+  }
+  return mv;
+}
+
+void OmegahMeshFieldAccessor::reset_mesh_tags (const std::set<std::string>& refilled)
 {
   for (auto& [name, tag_handle] : m_tags) {
     auto& array = tag_handle.array;
@@ -623,7 +653,7 @@ void OmegahMeshFieldAccessor::reset_mesh_tags ()
       Kokkos::deep_copy(array.view(),tag->array().view());
       m_mesh->set_tag(dim,name,read(array));
     } else {
-      if (!m_mesh->comm()->rank()) {
+      if (!m_mesh->comm()->rank() and refilled.count(name)==0) {
         std::cout << "WARNING! Field '" << name << "' (dim " << dim << ") did not "
                      "survive the mesh adaptation and has been reset to zero.\n";
       }

@@ -405,7 +405,19 @@ update (const double t)
     changed.insert(f.name);
     f.stored = b;
   }
+  m_last_time = t;
   return changed;
+}
+
+void TimeDependentInputManager::
+setSeriesRemapper (const Teuchos::RCP<const FieldRemapper>& R)
+{
+  for (auto& f : m_series) {
+    f.series->setRemapper(R);
+    f.values = Thyra::createMembers(R->targetSpace(),f.series->numComponents());
+    // The values in the mesh are no longer those last stored: the next update stores them
+    f.stored.reset();
+  }
 }
 
 } // namespace Albany

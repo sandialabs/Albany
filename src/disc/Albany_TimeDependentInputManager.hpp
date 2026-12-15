@@ -97,6 +97,15 @@ public:
   // changed). Returns the names of the states that changed. Collective.
   std::set<std::string> update (const double t);
 
+  // The time of the last update (empty: no update yet)
+  const std::optional<double>& lastTime () const { return m_last_time; }
+
+  // Map the stored snapshots of the time series onto the current mesh nodes with R, instead of
+  // the identity: after the mesh changed (e.g., it was adapted), R maps from the nodes of the
+  // mesh as it was when the series were read (the reference mesh) to its current nodes.
+  // The fields in the mesh are not updated: call update. Collective.
+  void setSeriesRemapper (const Teuchos::RCP<const FieldRemapper>& R);
+
   // Check that every time in times (model times) is a stored time of each time series field
   // with 'Interpolation: Exact' (e.g., the times of the responses of a transient calibration).
   // source says where the times come from, for the error message.
@@ -127,6 +136,8 @@ private:
 
   // The nodes of each file read, matched with the mesh nodes (shared by the fields of a file)
   std::map<std::string,Teuchos::RCP<const ExodusFileNodes>> m_files;
+
+  std::optional<double> m_last_time;
 
   // computeField prints a line for each field: keep the updates quiet
   Teuchos::RCP<Teuchos::FancyOStream> m_quiet_out;
