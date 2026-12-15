@@ -125,7 +125,8 @@ endif()
 set (CTEST_NIGHTLY_START_TIME "01:00:00 UTC")
 set (CTEST_CMAKE_COMMAND "cmake")
 set (CTEST_COMMAND "ctest -D ${CTEST_TEST_TYPE}")
-set (CTEST_BUILD_FLAGS "-j128")
+# Sync output per target: interleaved compiler messages can be misparsed by CTest as errors
+set (CTEST_BUILD_FLAGS "-j128 --output-sync=target")
 
 find_program (CTEST_GIT_COMMAND NAMES git)
 
