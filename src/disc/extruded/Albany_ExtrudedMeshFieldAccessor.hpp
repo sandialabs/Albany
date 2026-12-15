@@ -44,10 +44,10 @@ public:
   // Add states to mesh (and possibly to nodal_sis/nodal_parameter_sis)
   void addStateStruct (const Teuchos::RCP<StateStruct>& st) override;
 
-  void createStateArrays (const WorksetArray<int>& worksets_sizes);
+  void createStateArrays (const WorksetArray<int>& worksets_sizes) override;
 
   // While 3d states are ALL elem states, the basal MFA needs to call this
-  void transferNodeStatesToElemStates ();
+  void transferNodeStatesToElemStates () override;
 
   // 3d nodal states are stored ONLY as (Cell,Node[,...]) elem states, since there is
   // no 3d mesh database. For 3d nodal states that are neither extruded nor interpolated,
