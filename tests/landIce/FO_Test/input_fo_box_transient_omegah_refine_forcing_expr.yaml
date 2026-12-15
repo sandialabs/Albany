@@ -104,6 +104,12 @@ ANONYMOUS:
         Method: Omegah
         VTK Output File Name: fo_box_transient_refine_forcing_expr
         VTK Write Interval: 1
+        # The forcing and the thickness on the initial mesh (the reference mesh), at each output:
+        # one series on a fixed mesh, however the mesh was refined. It doesn't change the response.
+        Reference Mesh Output:
+          File Name: fo_box_transient_refine_forcing_expr_reference
+          Fields: [thickness_forcing, ice_thickness]
+          Format: VTK
         Mesh Creation Method: Box2D
         Number of Elements: [2, 2]   # M x N basal mesh (configurable)
         Box Scaling: [40.0, 40.0]    # domain [0,40]x[0,40] (km)

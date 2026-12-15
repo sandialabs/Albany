@@ -129,7 +129,9 @@ if (ALBANY_OMEGAH)
   # that is also linear in x and y. After each refinement, the input fields are remapped from the
   # initial mesh (this needs STK search): the expression is evaluated on the new nodes, and the
   # snapshots of the time series are interpolated from the initial mesh. Both are exact for this
-  # forcing, so the two tests must give the same response.
+  # forcing, so the two tests must give the same response. The expression test (and the file mesh
+  # test below) also write the forcing on the initial mesh at each output ('Reference Mesh
+  # Output', in VTK and in Exodus).
   if (ALBANY_STK_SEARCH)
     set (testName ${testNameRoot}_Box_Transient_Omega_h_Refine_Forcing_Expr)
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_fo_box_transient_omegah_refine_forcing_expr.yaml
