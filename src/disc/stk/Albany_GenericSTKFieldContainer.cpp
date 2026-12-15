@@ -175,14 +175,14 @@ void GenericSTKFieldContainer::createStateArrays (const WorksetArray<int>& works
   // Sanity checks
   TEUCHOS_TEST_FOR_EXCEPTION (worksets_sizes.size()!=static_cast<int>(elem_buckets.size()), std::logic_error,
       "[GenericSTKFieldContainer::createStateArrays] Error! Input worksets_sizes length does not match mesh num elem buckets.\n"
-      " - worksets_sizes length : " << worksets_sizes.size() + "\n"
-      " - num mesh elem buckets: " << elem_buckets.size() + "\n");
+      " - worksets_sizes length : " << worksets_sizes.size() << "\n"
+      " - num mesh elem buckets: " << elem_buckets.size() << "\n");
   for (size_t ws=0; ws<elem_buckets.size(); ++ws) {
     TEUCHOS_TEST_FOR_EXCEPTION (worksets_sizes[ws]!=static_cast<int>(elem_buckets[ws]->size()), std::logic_error,
         "[GenericSTKFieldContainer::createStateArrays] Error! Input workset size does not match mesh bucket size.\n"
         " - workset id        : " << ws << "\n"
-        " - input workset_size: " << worksets_sizes[ws] + "\n"
-        " - mesh bucket size  : " << elem_buckets[ws]->size() + "\n");
+        " - input workset_size: " << worksets_sizes[ws] << "\n"
+        " - mesh bucket size  : " << elem_buckets[ws]->size() << "\n");
   }
 
   elemStateArrays.resize(elem_buckets.size());
