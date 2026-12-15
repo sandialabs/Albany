@@ -1,4 +1,5 @@
 #include "Albany_OmegahDiscretization.hpp"
+#include "Albany_OmegahReferenceOutput.hpp"
 #include "Albany_OmegahUtils.hpp"
 #include "Albany_StringUtils.hpp"
 #include "Albany_ThyraUtils.hpp"
@@ -169,6 +170,10 @@ OmegahDiscretization (const Teuchos::RCP<Teuchos::ParameterList>& discParams,
   m_num_time_deriv = m_disc_params->get("Number Of Time Derivatives",0);
   vtkOutFile = discParams->get<std::string>("VTK Output File Name", "");
   vtkOutputInterval = discParams->get<int>("VTK Write Interval", 1);
+  if (discParams->isSublist("Reference Mesh Output")) {
+    m_reference_output = Teuchos::rcp(new OmegahReferenceOutput(discParams->sublist("Reference Mesh Output"),
+                                                                mesh->getOmegahMesh(),comm,mesh->isAdaptive()));
+  }
 
   if (neq>0) {
     setNumEq(neq);
@@ -903,6 +908,9 @@ adapt (const Teuchos::RCP<AdaptationData>& adaptData)
   // the input fields remapped from it after every adaptation. Omega_h must not transfer those.
   m_mesh_struct->captureReference();
   const auto& remapped_from_reference = m_mesh_struct->getFieldsRemappedFromReference();
+  if (Teuchos::nonnull(m_reference_output)) {
+    m_reference_output->captureReference();
+  }
 
   if( writeVtk ) {
     if (ohMesh->dim() == 1 and adapt_params.isParameter("Indicator Field Name")) {
@@ -1062,6 +1070,9 @@ adapt (const Teuchos::RCP<AdaptationData>& adaptData)
   omegah_mfa->reset_mesh_tags(remapped_from_reference);
   m_mesh_struct->remapFieldsFromReference();
   updateMesh();
+  if (Teuchos::nonnull(m_reference_output)) {
+    m_reference_output->meshChanged();
+  }
   adaptCount ++;
   return;
 }
@@ -1142,6 +1153,24 @@ writeMeshDatabaseToFile (const double time,
   (void) time;
   (void) force_write_solution;
 #else
+  // The output on the reference mesh, independent of the native output. As for the native
+  // output, the per level solution fields of an extruded mesh are tags while it is written.
+  if (Teuchos::nonnull(m_reference_output)) {
+    TEUCHOS_FUNC_TIME_MONITOR("Albany: write fields on the reference mesh");
+    const bool unpacked = addSolutionLevelTags();
+    try {
+      m_reference_output->write(time,force_write_solution);
+    } catch (...) {
+      if (unpacked) {
+        removeSolutionLevelTags();
+      }
+      throw;
+    }
+    if (unpacked) {
+      removeSolutionLevelTags();
+    }
+  }
+
   if ( vtkOutFile.empty() ) {
     return;
   }

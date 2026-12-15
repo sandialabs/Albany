@@ -366,10 +366,12 @@ if (ENABLE_OMEGAH)
     disc/omegah/Albany_OmegahMeshFieldAccessor.cpp
     disc/omegah/OmegahConnManager.cpp
     disc/omegah/OmegahGhost.cpp
+    disc/omegah/Albany_OmegahReferenceOutput.cpp
     disc/omegah/Albany_OmegahRemapGeometry.cpp
   )
   list (APPEND HEADERS
     disc/omegah/Albany_Omegah.hpp
+    disc/omegah/Albany_OmegahReferenceOutput.hpp
     disc/omegah/Albany_OmegahRemapGeometry.hpp
     disc/omegah/Albany_OmegahGenericMesh.hpp
     disc/omegah/Albany_OmegahDiscretization.hpp

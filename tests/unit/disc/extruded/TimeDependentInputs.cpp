@@ -24,6 +24,9 @@
 //    exactly, a renumbered copy of the basal mesh gives the same values as the basal mesh's own
 //    file, and basal nodes outside the file's mesh get the values of its closest point (or an
 //    error, with 'Outside Policy: Error')
+//  - (Omega_h basal mesh, with STK search) 'Reference Mesh Output' writes fields of the adapted
+//    basal mesh on the reference mesh: in Exodus, exact for fields linear in x and y, and read back
+//    as a time series; in VTK, every 'Write Interval'-th output
 //  - (Omega_h basal mesh, with STK search) after an adaptation, the inputs are remapped from the
 //    reference mesh: 'Null Adapt' gives the same values, and after 'Refine Only' the fields linear
 //    in x and y (static, from expressions in t, and from a time series on the basal mesh or on a
@@ -52,10 +55,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -857,6 +862,153 @@ TEUCHOS_UNIT_TEST (TimeDependentInputs, Adaptation)
     req.sublist("Field 4").set<std::string>("Transfer On Adaptation","Remap");
   };
   TEST_THROW (create_disc(comm,"Omegah",bad_value,adaptive),std::logic_error);
+}
+
+TEUCHOS_UNIT_TEST (TimeDependentInputs, ReferenceMeshOutput)
+{
+  using namespace Albany;
+  using TAS = Teuchos::Array<std::string>;
+
+  auto comm = getDefaultComm();
+  const std::string np = "_np" + std::to_string(comm->getSize());
+
+  // 'Refine Only' adaptation, and some fields written on the reference mesh
+  auto with_output = [](const std::function<void(Teuchos::ParameterList&)>& set_output) {
+    return [=](Teuchos::ParameterList& basal) {
+      auto& adapt_params = basal.sublist("Mesh Adaptivity");
+      adapt_params.set<std::string>("Type","Test");
+      adapt_params.set<bool>("Refine Only",true);
+      set_output(basal.sublist("Reference Mesh Output"));
+    };
+  };
+  auto adapt_data = Teuchos::rcp(new AdaptationData());
+  adapt_data->type = AdaptationType::Topology;
+
+#ifdef ALBANY_EXODUS
+  {
+    // Exodus: the fields at 0.5 (on the reference mesh, not adapted yet), and at 1 and 1.5, after
+    // one and two adaptations. A time not after the last one written is skipped.
+    const std::string file = "td_inputs_reference_output" + np + ".exo";
+    auto exodus_output = [&](Teuchos::ParameterList& out_params) {
+      out_params.set<std::string>("File Name",file);
+      out_params.set<TAS>("Fields",{"stat","beta","vec"});
+      out_params.set<std::string>("Format","Exodus");
+    };
+    auto disc  = create_disc(comm,"Omegah",{},with_output(exodus_output));
+    auto bdisc = disc->getSideSetDiscretizations().at("basalside");
+    const auto num_ref_nodes = bdisc->getNodeDOFManager()->vs()->dim();
+
+    disc->updateTimeDependentInputs(0.5);
+    disc->writeMeshDatabaseToFile(0.5,true);
+    disc->adapt(adapt_data);
+    TEST_ASSERT (bdisc->getNodeDOFManager()->vs()->dim()>num_ref_nodes);
+    disc->updateTimeDependentInputs(1.0);
+    disc->writeMeshDatabaseToFile(1.0,true);
+    disc->writeMeshDatabaseToFile(1.0,true);
+    disc->adapt(adapt_data);
+    disc->updateTimeDependentInputs(1.5);
+    disc->writeMeshDatabaseToFile(1.5,true);
+    comm->barrier();
+
+    // The file: the reference mesh (ids = vertex globals + 1, and its 8 triangles), and the values
+    // there, exact for these linear fields
+    const auto info = exodus::readNodalFileInfo(file,true);
+    const std::vector<double> times = {0.5, 1.0, 1.5};
+    TEST_COMPARE_ARRAYS (info.times,times);
+    const std::vector<std::string> vars = {"stat","beta","vec_x","vec_y"};
+    TEST_COMPARE_ARRAYS (info.nodal_vars,vars);
+    TEST_EQUALITY (info.numNodes(),num_ref_nodes);
+    for (int64_t n=0; n<info.numNodes(); ++n) {
+      TEST_EQUALITY (info.node_ids[n],n+1);
+    }
+    TEST_EQUALITY (exodus::readTriangles(file).size(),std::size_t(24));
+    for (std::size_t k=0; k<times.size(); ++k) {
+      const double t = times[k];
+      const auto v = exodus::readNodalVariables(file,k,vars);
+      for (int64_t n=0; n<info.numNodes(); ++n) {
+        const double x = info.x[n], y = info.y[n];
+        TEST_FLOATING_EQUALITY (v[0][n]+10,stat_ex(x,y)+10,tol);
+        TEST_FLOATING_EQUALITY (v[1][n]+10,beta_ex(x,y,t)+10,tol);
+        TEST_FLOATING_EQUALITY (v[2][n]+10,vec_ex(x,y,t,0)+10,tol);
+        TEST_FLOATING_EQUALITY (v[3][n]+10,vec_ex(x,y,t,1)+10,tol);
+      }
+    }
+
+    // The file can be read back as a time series on the (not adapted) basal mesh: 'beta', between
+    // the stored times
+    auto read_back = [&](Teuchos::ParameterList& req) {
+      series_adder(file,"Same")(req);
+      req.sublist("Field 7").sublist("Time Series").set<std::string>("Database Field Name","beta");
+    };
+    auto disc_back  = create_disc(comm,"Omegah",read_back);
+    auto bdisc_back = disc_back->getSideSetDiscretizations().at("basalside");
+    disc_back->updateTimeDependentInputs(1.25);
+    auto bmfa = bdisc_back->getMeshStruct()->get_field_accessor();
+    const auto& bcoords = bdisc_back->getCoords();
+    for (int ws=0; ws<bdisc_back->getNumWorksets(); ++ws) {
+      auto smb_h = bmfa->getElemStates()[ws].at("smb").host();
+      for (int ie=0; ie<smb_h.extent_int(0); ++ie) {
+        for (int in=0; in<smb_h.extent_int(1); ++in) {
+          const double* xy = bcoords[ws][ie][in];
+          TEST_FLOATING_EQUALITY (smb_h(ie,in)+10,beta_ex(xy[0],xy[1],1.25)+10,tol);
+        }
+      }
+    }
+  }
+#endif
+
+  {
+    // VTK, every other output (and the forced ones): 3 of the 5 outputs
+    const std::string dir = "td_inputs_reference_output" + np + "_vtk";
+    auto vtk_output = [&](Teuchos::ParameterList& out_params) {
+      out_params.set<std::string>("File Name",dir);
+      out_params.set<TAS>("Fields",{"stat","vec"});
+      out_params.set<int>("Write Interval",2);
+    };
+    auto disc = create_disc(comm,"Omegah",{},with_output(vtk_output));
+    for (int k=0; k<4; ++k) {
+      disc->updateTimeDependentInputs(0.5*k);
+      disc->writeMeshDatabaseToFile(0.5*k,false);
+      if (k<2) {
+        disc->adapt(adapt_data);
+      }
+    }
+    disc->writeMeshDatabaseToFile(2.0,true);
+    comm->barrier();
+
+    int num_steps = 0;
+    if (comm->getRank()==0) {
+      std::ifstream pvd(dir + "/steps.pvd");
+      TEST_ASSERT (pvd.good());
+      std::stringstream ss;
+      ss << pvd.rdbuf();
+      const std::string text = ss.str();
+      for (std::size_t pos=text.find("<DataSet"); pos!=std::string::npos; pos=text.find("<DataSet",pos+1)) {
+        ++num_steps;
+      }
+    }
+    Teuchos::broadcast(*comm,0,&num_steps);
+    TEST_EQUALITY (num_steps,3);
+  }
+
+  // Errors: a field that is not on the mesh (when writing), and invalid options
+  auto set = [&](const std::string& key, const std::string& value) {
+    const std::string dir = "td_inputs_reference_output" + np + "_errors";
+    return [=](Teuchos::ParameterList& out_params) {
+      out_params.set<std::string>("File Name",dir);
+      out_params.set<TAS>("Fields",{"stat"});
+      if (key=="Fields") {
+        out_params.set<TAS>("Fields",{value});
+      } else if (not key.empty()) {
+        out_params.set<std::string>(key,value);
+      }
+    };
+  };
+  auto bad_field = create_disc(comm,"Omegah",{},with_output(set("Fields","no_such_field")));
+  TEST_THROW (bad_field->writeMeshDatabaseToFile(0.0,true),std::runtime_error);
+  TEST_THROW (create_disc(comm,"Omegah",{},with_output(set("Format","NetCDF"))),std::logic_error);
+  TEST_THROW (create_disc(comm,"Omegah",{},with_output(set("Fromat","VTK"))),std::logic_error);
+  TEST_THROW (create_disc(comm,"Omegah",{},with_output(set("File Name",""))),std::logic_error);
 }
 #elif defined(ALBANY_OMEGAH)
 TEUCHOS_UNIT_TEST (TimeDependentInputs, AdaptationNeedsStkSearch)

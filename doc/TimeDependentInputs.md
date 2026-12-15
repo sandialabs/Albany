@@ -199,6 +199,45 @@ with the mean length of the edges at that vertex, so it is about 1.4 on the refe
 itself. Vertices outside the reference mesh (if the adapted mesh's boundary moved) take the
 values of the closest point of the reference mesh, with a warning.
 
+### Output on the reference mesh
+
+The native output of an adaptive Omega_h mesh (one VTK file per output, see
+`VTK Output File Name`) is on the mesh of each time. `Reference Mesh Output`, in the
+sublist of the Omega_h mesh (e.g., `basalside`), also writes some fields on the reference
+mesh, at each output:
+
+```yaml
+basalside:
+  Method: Omegah
+  Reference Mesh Output:
+    File Name: run_on_reference      # VTK: a directory; Exodus: a file
+    Fields: [ice_thickness, thickness_forcing]
+    Format: Exodus                   # VTK (default) or Exodus
+    Write Interval: 1                # every n-th output (forced outputs are always written)
+```
+
+- The fields are vertex fields of the mesh: the nodal states (inputs, time-dependent or not,
+  and the other nodal fields), the `solution` and, on the basal mesh of an extruded mesh, the
+  fields of each level of the solution, as in the native VTK output (e.g., `Velocity_level0`).
+- After an adaptation, they are interpolated at the vertices of the reference mesh (P1
+  interpolation from the current mesh, rebuilt after each adaptation, which needs STK search);
+  before the first one, they are copied. Where the current mesh is finer than the reference
+  mesh, the output loses the detail. Integrated quantities are better computed as responses on
+  the current mesh.
+- The result is one time series on a fixed mesh, which can be compared across runs that adapted
+  differently, or used by codes with a fixed mesh. With `VTK`, it is a series written by
+  `Omega_h::vtk::Writer` (`steps.pvd`, with a directory per step). With `Exodus`, it is one file
+  with the reference mesh (node ids = vertex globals + 1, and its triangles) and one nodal
+  variable per component (`name`, or `name_x`, `name_y`, `name_z`, or `name_1`, `name_2`, ...),
+  which can be read back as a time series, on the reference mesh (`Source Mesh: Same`) or on any
+  mesh (`Source Mesh: File`). Exodus needs a 2d mesh.
+- An output at a time that is not after the last one written is skipped, so the times of the
+  series increase.
+- It is for analysis only: restarts use the native output.
+
+Examples: `input_fo_box_transient_omegah_refine_forcing_expr.yaml` (VTK) and
+`input_fo_box_transient_omegah_refine_forcing_file_mesh.yaml` (Exodus).
+
 ## Limitations
 
 - Time series need Albany built with the Exodus library (SEACASExodus in Trilinos). They work
@@ -239,5 +278,11 @@ values of the closest point of the reference mesh, with a warning.
   rank a block) and puts the snapshots on the file's nodes, split over the ranks. The manager
   builds the weights at the owned mesh nodes (`RemapBuilder`, `CrsFieldRemapper`), and copies
   the values to the shared nodes of STK meshes.
+- `Reference Mesh Output`: `OmegahReferenceOutput` (owned by `OmegahDiscretization`) keeps a
+  copy of the Omega_h mesh as the reference mesh (Omega_h's arrays are shared and immutable, so
+  the copy keeps them when the mesh is adapted), and writes from
+  `writeMeshDatabaseToFile`; `adapt` captures the reference before adapting and tells it that
+  the mesh changed afterwards. The Exodus file is written by rank 0 with
+  `exodus::createNodalTimeSeries` and `exodus::writeNodalTimeStep`.
 - Code that copies or precomputes from an input field at setup won't see it change. No
   LandIce problem does this: the evaluators load input states at every evaluation.

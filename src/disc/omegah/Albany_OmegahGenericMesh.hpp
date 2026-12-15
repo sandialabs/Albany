@@ -72,7 +72,10 @@ public:
   void updateWorksetSize ();
 
   // ---------- Input fields and mesh adaptation ---------- //
-  //
+
+  // Whether 'Mesh Adaptivity' is on for this mesh
+  bool isAdaptive () const;
+
   // After an adaptation, an input field from 'Required Fields Info' gets its values either
   //  - from the reference mesh (the mesh as loaded, before any adaptation): the data on the
   //    reference mesh is interpolated at the vertices of the adapted mesh (P1 interpolation,
@@ -132,9 +135,6 @@ protected:
   // Add the time-dependent inputs of req_fields_info (if any) to the manager of this mesh
   void addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
                                const Teuchos::ParameterList& req_fields_info);
-
-  // Whether 'Mesh Adaptivity' is on for this mesh
-  bool isAdaptive () const;
 
   // Record how an input field gets its values after an adaptation ('Transfer On Adaptation')
   void setAdaptTransfer (const std::string& fname, const Teuchos::ParameterList& fparams);

@@ -18,6 +18,8 @@
 
 namespace Albany {
 
+class OmegahReferenceOutput;
+
 class OmegahDiscretization : public AbstractDiscretization
 {
 public:
@@ -199,6 +201,10 @@ protected:
   std::string vtkOutFile;
   int outputInterval;
   int vtkOutputInterval;
+
+  // Output of some fields on the reference mesh (the mesh before any adaptation), from the
+  // 'Reference Mesh Output' sublist (null if there is none)
+  Teuchos::RCP<OmegahReferenceOutput> m_reference_output;
 };
 
 }  // namespace Albany
