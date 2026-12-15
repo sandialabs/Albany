@@ -98,6 +98,12 @@ create_unit_test (NAME    TransposeUtils
                   PREFIX  ${dirName}
                   SOURCES TransposeUtils.cpp)
 
+# Time axis of time series fields (no MPI test, since it's pointless)
+create_unit_test (NAME    TimeAxis
+                  PREFIX  ${dirName}
+                  SOURCES TimeAxis.cpp
+                  SERIAL_ONLY)
+
 #####################################################################
 
 add_subdirectory(disc)

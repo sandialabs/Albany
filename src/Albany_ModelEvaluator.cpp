@@ -1235,7 +1235,7 @@ evalModelImpl(const Thyra_InArgs&  inArgs,
   // calls the model with the forward time, and ROL may step without the integrator loop.
   // It is a no-op if the time hasn't changed or there are no time-dependent inputs.
   // Without a time, pass NaN rather than the 0 above, so that the inputs can't use it by
-  // mistake.
+  // mistake: they are evaluated at the 'Time' parameter or at the 'Steady Evaluation Time'.
   app->updateTimeDependentInputs(has_time ? curr_time : std::numeric_limits<double>::quiet_NaN());
 
   // Setup Phalanx data before functions are computed

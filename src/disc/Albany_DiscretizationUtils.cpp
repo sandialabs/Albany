@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <regex>
+#include <typeinfo>
 
 #include "Intrepid2_HGRAD_LINE_C1_FEM.hpp"
 #include "Intrepid2_HGRAD_LINE_Cn_FEM.hpp"
@@ -611,7 +613,8 @@ computeField (const std::string& field_name,
               const Kokkos::View<double**,typename DeviceView1d<double>::memory_space>& z,
               const Teuchos::RCP<const Thyra_VectorSpace>& entities_vs,
               bool nodal, bool scalar, bool layered,
-              const Teuchos::RCP<Teuchos::FancyOStream>& out)
+              const Teuchos::RCP<Teuchos::FancyOStream>& out,
+              const std::optional<double>& t)
 {
 #ifdef ALBANY_PANZER_EXPR_EVAL
   // Only nodal fields allowed, no layered fields
@@ -657,6 +660,24 @@ computeField (const std::string& field_name,
   }
   *out << ".\n";
 
+  // The time 't' (same name as in ExprEvalSDBC) is defined only for time-dependent fields,
+  // which the TimeDependentInputManager evaluates at each new time. Other fields can use 't'
+  // only as one of their parameters (e.g., ['t=10', 't*x']).
+  static const std::regex uses_t(R"(\bt\b)");
+  static const std::regex defines_t(R"(^\s*t\s*=[^=])");
+  bool t_is_used = false, t_is_param = false;
+  for (int i=0; i<num_expr; ++i) {
+    t_is_used = t_is_used or std::regex_search(expressions[i],uses_t);
+    t_is_param = t_is_param or (i<num_expr_params and std::regex_search(expressions[i],defines_t));
+  }
+  TEUCHOS_TEST_FOR_EXCEPTION (t.has_value() and t_is_param, Teuchos::Exceptions::InvalidParameter,
+      "Error! Field '" << field_name << "' is time dependent, so 't' is the time:\n"
+      "  its 'Field Expression' cannot define 't' as a parameter.\n");
+  TEUCHOS_TEST_FOR_EXCEPTION (not t.has_value() and t_is_used and not t_is_param,
+      Teuchos::Exceptions::InvalidParameter,
+      "Error! The 'Field Expression' of field '" << field_name << "' uses the time 't', but the field\n"
+      "  is not time dependent. Add 'Time Dependent: true' to its sublist to update it in time.\n");
+
   // Extract coordinates of all nodes
   auto field_mv = Thyra::createMembers(entities_vs,field_dim);
 
@@ -666,12 +687,16 @@ computeField (const std::string& field_name,
   // Set up the expression parser
   panzer::Expr::Eval<double**,layout,exec_space> eval;
   using const_view_type = decltype(eval)::const_view_type;
+  using const_single_view_type = decltype(eval)::const_single_view_type;
   set_cmath_functions(eval);
   eval.set("x",x);
   if (y.data()!=nullptr)
     eval.set("y",y);
   if (z.data()!=nullptr)
     eval.set("z",z);
+  if (t.has_value()) {
+    eval.set("t",*t);
+  }
 
   // Start by reading the parameters used in the field expression(s)
   Teuchos::any result;
@@ -682,9 +707,17 @@ computeField (const std::string& field_name,
   // Parse and evaluate all the expressions
   for (int idim=0; idim<field_dim; ++idim) {
     eval.read_string(result,expressions[num_expr_params+idim],"field expression");
-    auto result_view = Teuchos::any_cast<const_view_type>(result);
-    auto result_view_1d = DeviceView1d<const double>(result_view.data(),result_view.extent_int(0));
-    Kokkos::deep_copy(getNonconstDeviceData(field_mv->col(idim)),result_view_1d);
+    if (result.type()==typeid(const_single_view_type)) {
+      // The expression does not depend on x, y, z (e.g., 'sin(t)'): one value for all entities
+      auto result_single = Teuchos::any_cast<const_single_view_type>(result);
+      double value;
+      Kokkos::deep_copy(value,result_single);
+      field_mv->col(idim)->assign(value);
+    } else {
+      auto result_view = Teuchos::any_cast<const_view_type>(result);
+      auto result_view_1d = DeviceView1d<const double>(result_view.data(),result_view.extent_int(0));
+      Kokkos::deep_copy(getNonconstDeviceData(field_mv->col(idim)),result_view_1d);
+    }
   }
 #else
   TEUCHOS_TEST_FOR_EXCEPTION(true, std::logic_error, "Error! Cannot read the field from a mathematical expression, since PanzerExprEval package was not found in Trilinos.\n");
