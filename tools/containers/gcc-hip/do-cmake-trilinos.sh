@@ -92,8 +92,7 @@ cmake -Wno-dev                                                    \
   -D Kokkos_ENABLE_HIP:BOOL=ON                                    \
   -D Kokkos_ENABLE_LIBDL:BOOL=ON                                  \
   -D Kokkos_ARCH_AMD_GFX90A:BOOL=ON                               \
-  -D Phalanx_INDEX_SIZE_TYPE:STRING="INT"                         \
-  -D Phalanx_KOKKOS_DEVICE_TYPE:STRING="HIP"                      \
+  -D Phalanx_INDEX_SIZE_TYPE:STRING="int"                         \
   -D Tpetra_ASSUME_GPU_AWARE_MPI:BOOL=OFF                         \
   -D Tpetra_INST_HIP:BOOL=ON                                      \
   -D Tpetra_INST_INT_LONG_LONG:BOOL=ON                            \
