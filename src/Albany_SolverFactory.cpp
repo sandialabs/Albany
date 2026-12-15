@@ -335,6 +335,9 @@ createSolver (const Teuchos::RCP<ModelEvaluator>&     model_tmp,
 
   const Teuchos::RCP<Teuchos::ParameterList> problemParams = Teuchos::sublist(m_appParams, "Problem");
   const std::string solutionMethod = problemParams->get("Solution Method", "Steady");
+  if (solutionMethod=="Transient") {
+    checkAdaptationWithSensitivities(model_tmp->getAlbanyApp(),*piroParams,*problemParams,forwardMode);
+  }
 
 
   // If not explicitly specified, determine which Piro solver to use from the
@@ -662,6 +665,49 @@ checkExactTimeSeries (const Teuchos::RCP<Application>& app,
   for (const auto& m : app->getDiscretization()->getTimeDependentInputManagers()) {
     m->checkExactTimes(times,source);
   }
+}
+
+void SolverFactory::
+checkAdaptationWithSensitivities (const Teuchos::RCP<Application>& app,
+                                  const Teuchos::ParameterList& piroParams,
+                                  const Teuchos::ParameterList& problemParams,
+                                  const bool forwardMode) const
+{
+  // A mesh adaptation changes the solution space during the time integration: the observer
+  // moves the states to the new mesh (see PiroTempusObserver::observeStartTimeStep), but not
+  // their sensitivities, nor the states that an adjoint integration goes back over. So a
+  // transient solve with adaptation can't compute sensitivities, and can't be the forward solve
+  // of an optimization, whose responses ('Sum Over Times', 'Final Time', ...) need gradients.
+  // Without this check, the run fails later, or hangs, with no clear message.
+  const auto disc = app->getDiscretization();
+  if (disc.is_null() or not disc->adaptationEnabled()) {
+    return;
+  }
+
+  std::string what;
+  if (forwardMode) {
+    if (getOr<bool>(problemParams,"Compute Sensitivities",false)) {
+      what = "computes the sensitivities of the transient solution (Problem->Compute Sensitivities)";
+    }
+  } else if (piroParams.isSublist("Analysis")) {
+    // Any ROL analysis of a transient problem needs gradients: with 'Transient: true' (Tempus
+    // driver or ROL dynamic constraints), and also without it (reduced space, with the transient
+    // sensitivities computed by the Piro Tempus solver)
+    const auto& analysisParams = piroParams.sublist("Analysis");
+    if (getOr<std::string>(analysisParams,"Analysis Package","")=="ROL") {
+      const auto type = analysisParams.isSublist("ROL")
+                      ? getOr<std::string>(analysisParams.sublist("ROL"),"Response Type","") : std::string();
+      what = "is the forward solve of an optimization with ROL (Piro->Analysis->Analysis Package"
+             + (type.empty() ? std::string() : ", with 'Response Type: " + type + "'") + "),\n"
+             "  which needs the gradients of the responses";
+    }
+  }
+  TEUCHOS_TEST_FOR_EXCEPTION (not what.empty(), std::logic_error,
+      "Error! The transient solve has mesh adaptation (a 'Mesh Adaptivity' sublist with 'Type' other than\n"
+      "  'None' in the discretization), and it " << what << ".\n"
+      "  Sensitivities need the solution space to stay the same during the time integration, but an\n"
+      "  adaptation changes it: the sensitivities, and the states stored for an adjoint integration,\n"
+      "  are not moved to the new mesh. Turn off the mesh adaptation for this run.\n");
 }
 
 void SolverFactory::

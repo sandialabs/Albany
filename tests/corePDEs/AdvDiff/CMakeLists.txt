@@ -17,6 +17,13 @@ IF(NOT ALBANY_PARALLEL_ONLY AND ALBANY_IFPACK2)
   add_test(${testName}_1d_adapt_stk ${SerialAlbany.exe} input_1d_adapt_stk.yaml)
   set_tests_properties(${testName}_1d_adapt_stk PROPERTIES LABELS "Demo;Forward;Serial;Adapt")
 
+  # 1d test with adaptivity and sensitivities: not supported, the run must stop with a clear error
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_1d_adapt_stk_sens.yaml
+                 ${CMAKE_CURRENT_BINARY_DIR}/input_1d_adapt_stk_sens.yaml COPYONLY)
+  add_test(${testName}_1d_adapt_stk_sens ${SerialAlbany.exe} input_1d_adapt_stk_sens.yaml)
+  set_tests_properties(${testName}_1d_adapt_stk_sens PROPERTIES LABELS "Demo;Forward;Serial;Adapt"
+                       PASS_REGULAR_EXPRESSION "The transient solve has mesh adaptation")
+
   # 2d test
   configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_2d_stk.yaml
                  ${CMAKE_CURRENT_BINARY_DIR}/input_2d_stk.yaml COPYONLY)
