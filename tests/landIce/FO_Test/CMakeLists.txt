@@ -125,6 +125,34 @@ if (ALBANY_OMEGAH)
       LABELS "LandIce;Forward;Omega_h" FIXTURES_REQUIRED BoxForcingSeries)
   endif()
 
+  # The same, with the basal mesh refined during the run ('Refine Only' adaptation), and a forcing
+  # that is also linear in x and y. After each refinement, the input fields are remapped from the
+  # initial mesh (this needs STK search): the expression is evaluated on the new nodes, and the
+  # snapshots of the time series are interpolated from the initial mesh. Both are exact for this
+  # forcing, so the two tests must give the same response.
+  if (ALBANY_STK_SEARCH)
+    set (testName ${testNameRoot}_Box_Transient_Omega_h_Refine_Forcing_Expr)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_fo_box_transient_omegah_refine_forcing_expr.yaml
+                   ${CMAKE_CURRENT_BINARY_DIR}/input_fo_box_transient_omegah_refine_forcing_expr.yaml)
+    add_test(${testName} ${SerialAlbany.exe} input_fo_box_transient_omegah_refine_forcing_expr.yaml)
+    set_tests_properties(${testName}  PROPERTIES
+      LABELS "LandIce;Forward;Omega_h;Adaptation")
+
+    if (ALBANY_EXODUS)
+      add_test(NAME ${testNameRoot}_Box_Forcing_Series_Linear_Setup
+               COMMAND make_box_forcing_series 2 2 40.0 40.0 linear)
+      set_tests_properties(${testNameRoot}_Box_Forcing_Series_Linear_Setup
+                           PROPERTIES LABELS "LandIce;Omega_h" FIXTURES_SETUP BoxForcingSeriesLinear)
+
+      set (testName ${testNameRoot}_Box_Transient_Omega_h_Refine_Forcing_Series)
+      configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_fo_box_transient_omegah_refine_forcing_series.yaml
+                     ${CMAKE_CURRENT_BINARY_DIR}/input_fo_box_transient_omegah_refine_forcing_series.yaml)
+      add_test(${testName} ${SerialAlbany.exe} input_fo_box_transient_omegah_refine_forcing_series.yaml)
+      set_tests_properties(${testName}  PROPERTIES
+        LABELS "LandIce;Forward;Omega_h;Adaptation" FIXTURES_REQUIRED BoxForcingSeriesLinear)
+    endif()
+  endif()
+
   # Same box problem with 5 layers and refinement adaptation (max edge length 0.45).
   set (testName ${testNameRoot}_Box_Transient_Omega_h_Refine_5Layers_MaxLen0.45)
   configure_file(${CMAKE_CURRENT_SOURCE_DIR}/input_fo_box_transient_omegah_refine_5layers_maxLen0.45.yaml

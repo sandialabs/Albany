@@ -11,13 +11,19 @@
 // f is linear in t, so linear interpolation between the snapshots gives f at any time in
 // [0, 0.5], and the two tests must give the same response.
 //
+// With 'linear', it writes the forcing of the refinement tests instead
+// (input_fo_box_transient_omegah_refine_forcing_{expr,series}.yaml), linear in x and y too:
+//   a = 10 + 0.25*x + 0.1*y
+// so that interpolating the snapshots on the refined meshes gives f exactly as well.
+//
 // The mesh is built as Albany builds an Omega_h 'Box2D' mesh (Omega_h::build_box, simplices).
 // build_box builds the mesh on one rank and numbers its vertices there, before distributing
 // it, so the vertex globals and coordinates don't depend on the number of ranks of the run.
 // The file's node ids are the vertex globals plus 1.
 //
-// Usage: make_box_forcing_series <nx> <ny> <Lx> <Ly>
-//   (the 'Number of Elements' and 'Box Scaling' of the basal mesh)
+// Usage: make_box_forcing_series <nx> <ny> <Lx> <Ly> [linear]
+//   (the 'Number of Elements' and 'Box Scaling' of the basal mesh). Writes box_forcing_series.exo,
+//   or box_forcing_series_linear.exo with 'linear'.
 
 #include "Albany_ExodusNodalIO.hpp"
 
@@ -35,10 +41,12 @@
 
 int main (int argc, char** argv)
 {
-  if (argc!=5) {
-    std::cerr << "Usage: " << argv[0] << " <nx> <ny> <Lx> <Ly>\n";
+  const bool linear = argc==6 and std::string(argv[5])=="linear";
+  if (argc!=5 and not linear) {
+    std::cerr << "Usage: " << argv[0] << " <nx> <ny> <Lx> <Ly> [linear]\n";
     return 1;
   }
+  const std::string file = linear ? "box_forcing_series_linear.exo" : "box_forcing_series.exo";
   const int nx = std::stoi(argv[1]);
   const int ny = std::stoi(argv[2]);
   const double Lx = std::stod(argv[3]);
@@ -67,20 +75,21 @@ int main (int argc, char** argv)
     for (const double t : times) {
       std::vector<double> f(nverts);
       for (int i=0; i<nverts; ++i) {
-        const double a = 10.0 + 5.0*std::sin(x[i]/7)*std::cos(y[i]/5);
+        const double a = linear ? 10.0 + 0.25*x[i] + 0.1*y[i]
+                                : 10.0 + 5.0*std::sin(x[i]/7)*std::cos(y[i]/5);
         const double b = 20.0*x[i]/40;
         f[i] = a + b*t;
       }
       snapshots.push_back({f});
     }
 
-    Albany::exodus::writeNodalTimeSeries("box_forcing_series.exo",2,ids,x,y,{},
+    Albany::exodus::writeNodalTimeSeries(file,2,ids,x,y,{},
                                          times,{"thickness_forcing"},snapshots);
   } catch (const std::exception& e) {
     std::cerr << e.what();
     return 1;
   }
 
-  std::cout << "Wrote box_forcing_series.exo\n";
+  std::cout << "Wrote " << file << "\n";
   return 0;
 }
