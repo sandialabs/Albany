@@ -82,8 +82,7 @@ cmake -Wno-dev                                                    \
   -D Kokkos_ENABLE_CUDA:BOOL=ON                                   \
   -D Kokkos_ENABLE_IMPL_CUDA_MALLOC_ASYNC:BOOL=OFF                \
   -D Kokkos_ARCH_AMPERE80:BOOL=ON                                 \
-  -D Phalanx_INDEX_SIZE_TYPE:STRING="INT"                         \
-  -D Phalanx_KOKKOS_DEVICE_TYPE:STRING="CUDA"                     \
+  -D Phalanx_INDEX_SIZE_TYPE:STRING="int"                         \
   -D Tpetra_ASSUME_CUDA_AWARE_MPI:BOOL=OFF                        \
   -D Tpetra_INST_INT_LONG_LONG:BOOL=ON                            \
   -D Tpetra_INST_INT_INT:BOOL=OFF                                 \
