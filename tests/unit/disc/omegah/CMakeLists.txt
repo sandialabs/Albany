@@ -37,3 +37,8 @@ create_unit_test (NAME    OmegahGhost
                   PREFIX  ${testNameRoot}
                   SOURCES OmegahGhost.cpp
                   LABELS  Omega_h)
+
+create_unit_test (NAME    OmegahRemapGeometry
+                  PREFIX  ${testNameRoot}
+                  SOURCES OmegahRemapGeometry.cpp
+                  LABELS  Omega_h)

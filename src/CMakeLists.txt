@@ -124,6 +124,7 @@ list (APPEND SOURCES
   utility/Albany_CombineAndScatterManager.cpp
   utility/Albany_CombineAndScatterManagerTpetra.cpp
   utility/Albany_CommUtils.cpp
+  utility/Albany_CrsFieldRemapper.cpp
   utility/Albany_Gather.cpp
   utility/Albany_GlobalLocalIndexer.cpp
   utility/Albany_Hessian.cpp
@@ -157,6 +158,7 @@ list (APPEND HEADERS
   utility/Albany_TimeSeriesReader.hpp
   utility/Albany_FieldRemapper.hpp
   utility/Albany_IdentityFieldRemapper.hpp
+  utility/Albany_CrsFieldRemapper.hpp
   utility/Albany_TimeSeriesField.hpp
   )
 
@@ -316,11 +318,24 @@ list (APPEND HEADERS
 if (ALBANY_EXODUS)
   list (APPEND SOURCES
     disc/Albany_ExodusNodalIO.cpp
+    disc/Albany_ExodusRemapGeometry.cpp
     disc/Albany_ExodusTimeSeriesReader.cpp
   )
   list (APPEND HEADERS
     disc/Albany_ExodusNodalIO.hpp
+    disc/Albany_ExodusRemapGeometry.hpp
     disc/Albany_ExodusTimeSeriesReader.hpp
+  )
+endif()
+
+# Interpolation weights between meshes, for CrsFieldRemapper: the geometry types are always
+# available, the weights need STK search
+list (APPEND HEADERS
+  disc/Albany_RemapBuilder.hpp
+)
+if (ALBANY_STK_SEARCH)
+  list (APPEND SOURCES
+    disc/Albany_RemapBuilder.cpp
   )
 endif()
 
@@ -351,9 +366,13 @@ if (ENABLE_OMEGAH)
     disc/omegah/Albany_OmegahMeshFieldAccessor.cpp
     disc/omegah/OmegahConnManager.cpp
     disc/omegah/OmegahGhost.cpp
+    disc/omegah/Albany_OmegahReferenceOutput.cpp
+    disc/omegah/Albany_OmegahRemapGeometry.cpp
   )
   list (APPEND HEADERS
     disc/omegah/Albany_Omegah.hpp
+    disc/omegah/Albany_OmegahReferenceOutput.hpp
+    disc/omegah/Albany_OmegahRemapGeometry.hpp
     disc/omegah/Albany_OmegahGenericMesh.hpp
     disc/omegah/Albany_OmegahDiscretization.hpp
     disc/omegah/Albany_OmegahMeshFieldAccessor.hpp

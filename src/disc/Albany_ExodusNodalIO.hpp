@@ -17,10 +17,10 @@ namespace exodus {
 /*
  * Serial reading and writing of nodal data in Exodus files, with the Exodus C API.
  *
- * Only nodes matter here: when reading, element blocks and node/side sets are ignored;
- * when writing, there are none. Nothing here is parallel: callers read on one rank and
- * distribute the data themselves. All functions throw std::runtime_error on failure,
- * with the file name in the message.
+ * Mostly nodes matter here: the only elements read or written are triangles (the mesh of a
+ * file read with 'Source Mesh: File'), and node/side sets are ignored. Nothing here is
+ * parallel: callers read on one rank and distribute the data themselves. All functions throw
+ * std::runtime_error on failure, with the file name in the message.
  */
 
 struct NodalFileInfo {
@@ -54,9 +54,36 @@ readNodalVariables (const std::string& file_name,
                     const int step,
                     const std::vector<std::string>& var_names);
 
-// Write a file with nodes and nodal variables only (e.g., to make test data).
-// values[k][i][n] is variable var_names[i] at step k and node n. y and z may be empty
-// for num_dim<2 and num_dim<3.
+// The triangles of a file: the connectivity of all its element blocks, in block order, as
+// 0-based positions of the nodes in the file (3 per triangle). Throws if the file has no
+// elements, or a block of elements that are not triangles (e.g., quadrilaterals, or a
+// volume mesh).
+std::vector<int64_t> readTriangles (const std::string& file_name);
+
+// Create a file with nodes, optionally triangles, and the names of its nodal variables, but
+// no time steps yet (see writeNodalTimeStep). y and z may be empty for num_dim<2 and
+// num_dim<3. triangles: 0-based node positions, 3 per triangle, written as one element
+// block of TRI3 elements (none if empty). An existing file is overwritten.
+void createNodalTimeSeries (const std::string& file_name,
+                            const int num_dim,
+                            const std::vector<int64_t>& node_ids,
+                            const std::vector<double>& x,
+                            const std::vector<double>& y,
+                            const std::vector<double>& z,
+                            const std::vector<std::string>& var_names,
+                            const std::vector<int64_t>& triangles = {});
+
+// Write the time step step (0-based) of a file made by createNodalTimeSeries: its time, and
+// values[i][n], variable i at node n. step can be a step already written (it is replaced),
+// or the number of steps in the file (it is appended).
+void writeNodalTimeStep (const std::string& file_name,
+                         const int step,
+                         const double time,
+                         const std::vector<std::vector<double>>& values);
+
+// Write a file with nodes and nodal variables (e.g., to make test data), and optionally
+// triangles: createNodalTimeSeries, then writeNodalTimeStep for each time.
+// values[k][i][n] is variable var_names[i] at step k and node n.
 void writeNodalTimeSeries (const std::string& file_name,
                            const int num_dim,
                            const std::vector<int64_t>& node_ids,
@@ -65,7 +92,8 @@ void writeNodalTimeSeries (const std::string& file_name,
                            const std::vector<double>& z,
                            const std::vector<double>& times,
                            const std::vector<std::string>& var_names,
-                           const std::vector<std::vector<std::vector<double>>>& values);
+                           const std::vector<std::vector<std::vector<double>>>& values,
+                           const std::vector<int64_t>& triangles = {});
 
 } // namespace exodus
 } // namespace Albany

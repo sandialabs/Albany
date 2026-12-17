@@ -870,6 +870,7 @@ addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
       setInputFieldOnMesh (name, "Node Scalar/Vector", true, getInputFieldsEntities(true), values->range(), *values);
     };
     access.comm = comm;
+    access.mesh_dim = numDim;
     // 'Field Origin: Mesh' time series are read from the mesh file, on rank 0: only for a mesh
     // read by Ioss from one file. With 'Use Serial Mesh: false' and more than one rank, Ioss
     // reads per-rank files instead (<name>.<np>.<rank>); and other methods (e.g., STKExtruded,

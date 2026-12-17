@@ -30,6 +30,13 @@ public:
                        const int entityDim,
                        const Teuchos::RCP<const Thyra_MultiVector>& mv);
 
+  // The values of a mesh tag on the owned entities, the reverse of setFieldOnMesh: vs is the space
+  // of the owned entities, in the order of OmegahGhost::getOwnedEntityGids. One column per component.
+  Teuchos::RCP<Thyra_MultiVector>
+  getFieldOnMesh (const std::string& name,
+                  const int entityDim,
+                  const Teuchos::RCP<const Thyra_VectorSpace>& vs) const;
+
   // Read from mesh methods
   void fillSolnVector (Thyra_Vector&        /* soln */,
                        const dof_mgr_ptr_t& /* sol_dof_mgr */,
@@ -107,8 +114,10 @@ public:
 
   void setSolutionFieldsMetadata (const int neq) override;
 
-  // To be called after adaptation, where the stored tags are no longer valid and need to be reset
-  void reset_mesh_tags ();
+  // To be called after adaptation, where the stored tags are no longer valid and need to be reset.
+  // Tags that did not survive the adaptation are zero-filled, with a warning, except those in
+  // refilled (e.g., input fields set again from the reference mesh right after this).
+  void reset_mesh_tags (const std::set<std::string>& refilled = {});
 
   // Copy the owned values of a tag to its ghost copies (Omega_h's sync_tag), keeping the tag's
   // memory shared with the array this accessor writes to (and that the node states view).

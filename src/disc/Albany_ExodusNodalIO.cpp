@@ -44,8 +44,10 @@ void check (const int ierr, const std::string& file_name, const std::string& wha
 class ExodusFile
 {
 public:
-  // create_mode: 0 to open an existing file for reading, else the extra ex_create mode flags
-  ExodusFile (const std::string& file_name, const bool create, const int create_mode = 0)
+  // create: create the file (with the extra ex_create mode flags create_mode), or open an
+  // existing one, for reading, or for writing if write is true
+  ExodusFile (const std::string& file_name, const bool create, const int create_mode = 0,
+              const bool write = false)
    : m_name (file_name)
   {
     int cpu_ws = sizeof(double);
@@ -54,7 +56,7 @@ public:
       m_id = ex_create(file_name.c_str(), EX_CLOBBER | EX_ALL_INT64_API | create_mode, &cpu_ws, &io_ws);
     } else {
       float version = 0;
-      m_id = ex_open(file_name.c_str(), EX_READ | EX_ALL_INT64_API, &cpu_ws, &io_ws, &version);
+      m_id = ex_open(file_name.c_str(), (write ? EX_WRITE : EX_READ) | EX_ALL_INT64_API, &cpu_ws, &io_ws, &version);
     }
     if (m_id<0) {
       fail(file_name, create ? "Could not create the Exodus file." : "Could not open the Exodus file.", m_id);
@@ -223,6 +225,54 @@ nodalComponentNames (const std::vector<std::string>& file_vars,
   throw std::runtime_error(msg.str());
 }
 
+std::vector<int64_t> readTriangles (const std::string& file_name)
+{
+  ExodusFile f(file_name,false);
+
+  const int64_t num_nodes  = ex_inquire_int(f.id(),EX_INQ_NODES);
+  const int64_t num_blocks = ex_inquire_int(f.id(),EX_INQ_ELEM_BLK);
+  if (num_nodes<0 or num_blocks<0) {
+    fail(file_name,"Could not read the number of nodes and element blocks.");
+  }
+  std::vector<int64_t> block_ids(num_blocks);
+  if (num_blocks>0) {
+    check(ex_get_ids(f.id(),EX_ELEM_BLOCK,block_ids.data()), file_name, "Could not read the element block ids.");
+  }
+
+  std::vector<int64_t> triangles;
+  for (const auto id : block_ids) {
+    ex_block block {};
+    block.id   = id;
+    block.type = EX_ELEM_BLOCK;
+    check(ex_get_block_param(f.id(),&block), file_name,
+          "Could not read the parameters of element block " + std::to_string(id) + ".");
+    if (block.num_entry==0) {
+      continue;
+    }
+    // TRI3, TRIANGLE, TRISHELL3, ... (3 nodes, so not a 3-node bar)
+    const std::string topology = block.topology;
+    if (block.num_nodes_per_entry!=3 or lower(topology).rfind("tri",0)!=0) {
+      fail(file_name,"Element block " + std::to_string(id) + " has elements of type '" + topology + "' (" +
+                     std::to_string(block.num_nodes_per_entry) + " nodes): only triangles are supported.");
+    }
+
+    std::vector<int64_t> conn(3*block.num_entry);
+    check(ex_get_conn(f.id(),EX_ELEM_BLOCK,id,conn.data(),nullptr,nullptr), file_name,
+          "Could not read the connectivity of element block " + std::to_string(id) + ".");
+    for (const auto n : conn) {
+      if (n<1 or n>num_nodes) {
+        fail(file_name,"Element block " + std::to_string(id) + " has an invalid node (" + std::to_string(n) +
+                       "; the file has " + std::to_string(num_nodes) + " nodes).");
+      }
+      triangles.push_back(n-1);
+    }
+  }
+  if (triangles.empty()) {
+    fail(file_name,"The file has no elements: its mesh can't be used ('Source Mesh: File' needs triangles).");
+  }
+  return triangles;
+}
+
 std::vector<std::vector<double>>
 readNodalVariables (const std::string& file_name,
                     const int step,
@@ -256,23 +306,28 @@ readNodalVariables (const std::string& file_name,
   return values;
 }
 
-void writeNodalTimeSeries (const std::string& file_name,
-                           const int num_dim,
-                           const std::vector<int64_t>& node_ids,
-                           const std::vector<double>& x,
-                           const std::vector<double>& y,
-                           const std::vector<double>& z,
-                           const std::vector<double>& times,
-                           const std::vector<std::string>& var_names,
-                           const std::vector<std::vector<std::vector<double>>>& values)
+void createNodalTimeSeries (const std::string& file_name,
+                            const int num_dim,
+                            const std::vector<int64_t>& node_ids,
+                            const std::vector<double>& x,
+                            const std::vector<double>& y,
+                            const std::vector<double>& z,
+                            const std::vector<std::string>& var_names,
+                            const std::vector<int64_t>& triangles)
 {
   const auto num_nodes = node_ids.size();
   if (num_dim<1 or num_dim>3 or x.size()!=num_nodes or
       (num_dim>1 and y.size()!=num_nodes) or (num_dim>2 and z.size()!=num_nodes)) {
     throw std::invalid_argument("Error! Inconsistent dimension, node ids and coordinates for file '" + file_name + "'.\n");
   }
-  if (values.size()!=times.size()) {
-    throw std::invalid_argument("Error! The values must have one entry per time, for file '" + file_name + "'.\n");
+  const int64_t num_tris = triangles.size()/3;
+  if (triangles.size()%3!=0 or (num_tris>0 and num_dim<2)) {
+    throw std::invalid_argument("Error! Triangles need 3 nodes each and at least 2 dimensions, for file '" + file_name + "'.\n");
+  }
+  for (const auto n : triangles) {
+    if (n<0 or n>=static_cast<int64_t>(num_nodes)) {
+      throw std::invalid_argument("Error! Invalid node (" + std::to_string(n) + ") in the triangles, for file '" + file_name + "'.\n");
+    }
   }
 
   // Ids that don't fit in 32 bits need 64-bit integers in the file
@@ -283,11 +338,20 @@ void writeNodalTimeSeries (const std::string& file_name,
   const int create_mode = max_id>std::numeric_limits<int32_t>::max() ? EX_ALL_INT64_DB : 0;
 
   ExodusFile f(file_name,true,create_mode);
-  check(ex_put_init(f.id(),"Albany nodal time series",num_dim,num_nodes,0,0,0,0),
+  check(ex_put_init(f.id(),"Albany nodal time series",num_dim,num_nodes,num_tris,num_tris>0 ? 1 : 0,0,0),
         file_name, "Could not write the file header.");
   check(ex_put_coord(f.id(), x.data(), num_dim>1 ? y.data() : nullptr, num_dim>2 ? z.data() : nullptr),
         file_name, "Could not write the node coordinates.");
   check(ex_put_id_map(f.id(),EX_NODE_MAP,node_ids.data()), file_name, "Could not write the node id map.");
+
+  if (num_tris>0) {
+    check(ex_put_block(f.id(),EX_ELEM_BLOCK,1,"TRI3",num_tris,3,0,0,0), file_name, "Could not write the element block.");
+    std::vector<int64_t> conn(triangles);
+    for (auto& n : conn) {
+      n += 1;
+    }
+    check(ex_put_conn(f.id(),EX_ELEM_BLOCK,1,conn.data(),nullptr,nullptr), file_name, "Could not write the triangles.");
+  }
 
   const int num_vars = var_names.size();
   if (num_vars>0) {
@@ -303,22 +367,70 @@ void writeNodalTimeSeries (const std::string& file_name,
     }
     check(ex_put_variable_names(f.id(),EX_NODAL,num_vars,ptrs.data()), file_name, "Could not write the nodal variable names.");
   }
+}
 
+void writeNodalTimeStep (const std::string& file_name,
+                         const int step,
+                         const double time,
+                         const std::vector<std::vector<double>>& values)
+{
+  ExodusFile f(file_name,false,0,true);
+
+  const int num_times = ex_inquire_int(f.id(),EX_INQ_TIME);
+  if (step<0 or step>num_times) {
+    fail(file_name,"Invalid time step " + std::to_string(step) + " to write (the file has " +
+                   std::to_string(num_times) + " time steps).");
+  }
+  int num_vars = 0;
+  check(ex_get_variable_param(f.id(),EX_NODAL,&num_vars), file_name, "Could not read the number of nodal variables.");
+  const int64_t num_nodes = ex_inquire_int(f.id(),EX_INQ_NODES);
+  if (static_cast<int>(values.size())!=num_vars) {
+    fail(file_name,"Wrong number of variables (" + std::to_string(values.size()) + ") to write at time step " +
+                   std::to_string(step) + ": the file has " + std::to_string(num_vars) + ".");
+  }
+
+  check(ex_put_time(f.id(),step+1,&time), file_name, "Could not write the time of step " + std::to_string(step) + ".");
+  for (int i=0; i<num_vars; ++i) {
+    if (static_cast<int64_t>(values[i].size())!=num_nodes) {
+      fail(file_name,"Wrong number of values (" + std::to_string(values[i].size()) + ") for variable " +
+                     std::to_string(i) + " at time step " + std::to_string(step) + ": the file has " +
+                     std::to_string(num_nodes) + " nodes.");
+    }
+    check(ex_put_var(f.id(),step+1,EX_NODAL,i+1,1,num_nodes,values[i].data()),
+          file_name, "Could not write variable " + std::to_string(i) + " at time step " + std::to_string(step) + ".");
+  }
+}
+
+void writeNodalTimeSeries (const std::string& file_name,
+                           const int num_dim,
+                           const std::vector<int64_t>& node_ids,
+                           const std::vector<double>& x,
+                           const std::vector<double>& y,
+                           const std::vector<double>& z,
+                           const std::vector<double>& times,
+                           const std::vector<std::string>& var_names,
+                           const std::vector<std::vector<std::vector<double>>>& values,
+                           const std::vector<int64_t>& triangles)
+{
+  if (values.size()!=times.size()) {
+    throw std::invalid_argument("Error! The values must have one entry per time, for file '" + file_name + "'.\n");
+  }
   for (std::size_t k=0; k<times.size(); ++k) {
-    const int step = k+1;
-    check(ex_put_time(f.id(),step,&times[k]), file_name, "Could not write time " + std::to_string(k) + ".");
     if (values[k].size()!=var_names.size()) {
       throw std::invalid_argument("Error! Wrong number of variables at time step " + std::to_string(k) +
                                   ", for file '" + file_name + "'.\n");
     }
-    for (int i=0; i<num_vars; ++i) {
-      if (values[k][i].size()!=num_nodes) {
+    for (std::size_t i=0; i<var_names.size(); ++i) {
+      if (values[k][i].size()!=node_ids.size()) {
         throw std::invalid_argument("Error! Wrong number of values for variable '" + var_names[i] +
                                     "' at time step " + std::to_string(k) + ", for file '" + file_name + "'.\n");
       }
-      check(ex_put_var(f.id(),step,EX_NODAL,i+1,1,num_nodes,values[k][i].data()),
-            file_name, "Could not write variable '" + var_names[i] + "' at time step " + std::to_string(k) + ".");
     }
+  }
+
+  createNodalTimeSeries(file_name,num_dim,node_ids,x,y,z,var_names,triangles);
+  for (std::size_t k=0; k<times.size(); ++k) {
+    writeNodalTimeStep(file_name,k,times[k],values[k]);
   }
 }
 

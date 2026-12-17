@@ -70,13 +70,14 @@ The `Time Series` options (all optional, except the file):
 | `File Name` | | The Exodus file. With `Field Origin: Mesh` it defaults to the mesh's own input file, for an STK mesh read from one Exodus file (`Method: Exodus` or `Ioss`, and `Use Serial Mesh: true` or one rank); otherwise it must be given. |
 | `File Format` | `Exodus` | Only Exodus for now. |
 | `Database Field Name` | the `Field Name` | The name of the variable in the file. |
-| `Source Mesh` | `Same` | Only `Same` for now: the file is on the simulation mesh (see below). |
+| `Source Mesh` | `Same` | `Same`: the file is on the simulation mesh. `File`: the file has a mesh of triangles of its own, and the field is remapped from it (see below). |
 | `Interpolation` | `Linear` | How to get values between stored times (see below). |
 | `Out Of Range` | `Clamp` | Before the first or after the last stored time: `Clamp` uses the first or last snapshot (and prints a warning once), `Error` stops. |
 | `Time Scale`, `Time Offset` | 1, 0 | model time = scale × file time + offset (e.g., `Time Scale: 0.0027397260273972603` for file times in days and model times in years). |
 | `Period`, `Period Start` | 0 (none), 0 | If `Period` > 0, the record repeats with this period (in model time), and all the stored times must lie in [`Period Start`, `Period Start` + `Period`). Blending between the last and the first stored times wraps around. |
 | `Time Tolerance` | 1e-10 | A time within this tolerance (relative to the length of the record, or to the period) of a stored time is that stored time. |
-| `Mesh Check Tolerance` | 1e-6 | Tolerance (relative to the diagonal of the mesh's bounding box) of the check of the file's coordinates against the mesh's. |
+| `Mesh Check Tolerance` | 1e-6 | With `Source Mesh: Same`: tolerance (relative to the diagonal of the mesh's bounding box) of the check of the file's coordinates against the mesh's. |
+| `Outside Policy` | `Nearest` | With `Source Mesh: File`: the mesh nodes outside the file's mesh take the values of its closest point (`Nearest`, with a warning), or are an error (`Error`). |
 
 In the field sublist, `Scale Factor` (a number, or one per component) multiplies the
 values read from the file, as for static fields.
@@ -94,11 +95,11 @@ The interpolation modes, with t_k ≤ t < t_k+1:
 
 ### The file
 
-- A single (not decomposed) Exodus file, with the same nodes as the mesh where the field
-  lives: same number of nodes, same node ids, and the same coordinates for each id.
-  Albany checks this when it reads the file, and stops if they don't match (the remap of a
-  field from another mesh is not available yet). For STK meshes, a file written by Albany on
-  the same mesh has the right ids.
+- A single (not decomposed) Exodus file. With `Source Mesh: Same` (the default), it has the
+  same nodes as the mesh where the field lives: same number of nodes, same node ids, and the
+  same coordinates for each id. Albany checks this when it reads the file, and stops if they
+  don't match (use `Source Mesh: File` for a file on another mesh, see below). For STK meshes,
+  a file written by Albany on the same mesh has the right ids.
 - For Omega_h meshes, the node ids are the vertex globals plus 1. For box meshes
   (`Mesh Creation Method: Box2D`), Omega_h numbers the vertices before distributing the mesh,
   so the ids don't depend on the number of ranks (see `make_box_forcing_series.cpp`).
@@ -129,18 +130,119 @@ Examples (in `tests/landIce/FO_Test`):
 - `input_fo_box_transient_omegah_forcing_series.yaml`: a forcing on an Omega_h basal mesh,
   which must give the same response as the same forcing given as an expression in `t`
   (`input_fo_box_transient_omegah_forcing_expr.yaml`).
+- `input_fo_box_transient_omegah_refine_forcing_series.yaml`: the same, with mesh adaptation
+  (see below), which must give the same response as
+  `input_fo_box_transient_omegah_refine_forcing_expr.yaml`.
+
+### A file on another mesh (`Source Mesh: File`)
+
+With `Source Mesh: File`, the file's own mesh is the source of the field: its nodes and its
+triangles (all its element blocks). Albany interpolates the snapshots at the mesh nodes (P1
+interpolation in x and y), with the same machinery as mesh adaptation (it needs STK search,
+see below):
+
+- The file's mesh must be made of triangles (2d, or 3d with z ignored). Its node ids don't
+  matter: a renumbered copy of the simulation mesh gives the same values as a file on the
+  simulation mesh (the weights are 1 at coincident nodes).
+- The simulation mesh must be 2d (e.g., the basal mesh of an extruded mesh).
+- The interpolation is exact for fields linear in x and y, and keeps constants. Where the
+  simulation mesh is finer than the file's mesh, the field has the file's resolution.
+- Mesh nodes outside the file's mesh take the values of its closest point, and Albany prints
+  how many there are; with `Outside Policy: Error`, they are an error.
+- The fields read from the same file share the interpolation weights. They are computed at
+  setup, and again after each mesh adaptation (from the file's mesh, not from the reference
+  mesh).
+- The snapshots are stored on the file's nodes, split over the ranks.
+
+Examples: `input_mismip_transient_2d_series_file_mesh.yaml` (a grid coarser than the mesh),
+`input_mismip_transient_2d_series_renumbered.yaml` (a renumbered copy of the mesh), and
+`input_fo_box_transient_omegah_refine_forcing_file_mesh.yaml` (with mesh adaptation).
 
 The files are written by `make_mismip_forcing_series.cpp`,
 `make_mismip_observation_series.cpp`, `make_mismip_dirichlet_series.cpp` and
 `make_box_forcing_series.cpp` (test fixtures), with the functions in
 `src/disc/Albany_ExodusNodalIO.hpp`.
 
+## Mesh adaptation (Omega_h)
+
+With `Mesh Adaptivity` on, Omega_h interpolates the fields stored on the mesh from the previous
+mesh onto the adapted one. Input fields are treated differently: their data are on the mesh as
+it was loaded (the *reference* mesh), and they are interpolated from it after every adaptation
+(P1 interpolation at the vertices of the adapted mesh). So input data don't degrade over
+repeated adaptations, and time series keep their snapshots on the reference mesh:
+
+- Time-dependent inputs: a time series interpolates its snapshots onto the adapted mesh (from
+  the reference mesh, or, with `Source Mesh: File`, from the file's mesh); an expression in `t`
+  is evaluated on the new vertices.
+- Static inputs (`Field Usage: Input`): their values on the reference mesh are interpolated.
+- `Field Usage: Input-Output` fields, which the run changes, are interpolated from the
+  previous mesh, as the solution and the other stored fields.
+
+`Transfer On Adaptation` in the field sublist changes the default for static fields:
+`Remap From Reference` or `Interpolate From Previous`. Time-dependent fields must be
+remapped from the reference. Only nodal fields are remapped from the reference mesh.
+
+The interpolation weights come from STK search (the `STKSearch` subpackage of Trilinos, which
+defines `ALBANY_STK_SEARCH`). Albany with Omega_h (`ENABLE_OMEGAH`) requires it: the
+configuration stops if Trilinos doesn't have it (`Trilinos_ENABLE_STKSearch=ON`, or all of STK).
+Without Omega_h, it is optional, and only `Source Mesh: File` needs it.
+
+The reference mesh should be at least as fine as the adapted meshes: where the adapted mesh
+is finer, the input fields still have the reference resolution. After each adaptation,
+Albany warns if, at some vertices, the elements of the reference mesh are more than
+`Finer Than Reference Ratio` (default 2) times larger than the edges of the adapted mesh
+(both in the `Mesh Adaptivity` sublist; `Warn If Finer Than Reference: false` turns the
+warning off). The check is done only if some fields take their data from the reference mesh
+(static inputs, or time series with `Source Mesh: Same`). The ratio compares the diameter of the reference element containing a vertex
+with the mean length of the edges at that vertex, so it is about 1.4 on the reference mesh
+itself. Vertices outside the reference mesh (if the adapted mesh's boundary moved) take the
+values of the closest point of the reference mesh, with a warning.
+
+### Output on the reference mesh
+
+The native output of an adaptive Omega_h mesh (one VTK file per output, see
+`VTK Output File Name`) is on the mesh of each time. `Reference Mesh Output`, in the
+sublist of the Omega_h mesh (e.g., `basalside`), also writes some fields on the reference
+mesh, at each output:
+
+```yaml
+basalside:
+  Method: Omegah
+  Reference Mesh Output:
+    File Name: run_on_reference      # VTK: a directory; Exodus: a file
+    Fields: [ice_thickness, thickness_forcing]
+    Format: Exodus                   # VTK (default) or Exodus
+    Write Interval: 1                # every n-th output (forced outputs are always written)
+```
+
+- The fields are vertex fields of the mesh: the nodal states (inputs, time-dependent or not,
+  and the other nodal fields), the `solution` and, on the basal mesh of an extruded mesh, the
+  fields of each level of the solution, as in the native VTK output (e.g., `Velocity_level0`).
+- After an adaptation, they are interpolated at the vertices of the reference mesh (P1
+  interpolation from the current mesh, rebuilt after each adaptation);
+  before the first one, they are copied. Where the current mesh is finer than the reference
+  mesh, the output loses the detail. Integrated quantities are better computed as responses on
+  the current mesh.
+- The result is one time series on a fixed mesh, which can be compared across runs that adapted
+  differently, or used by codes with a fixed mesh. With `VTK`, it is a series written by
+  `Omega_h::vtk::Writer` (`steps.pvd`, with a directory per step). With `Exodus`, it is one file
+  with the reference mesh (node ids = vertex globals + 1, and its triangles) and one nodal
+  variable per component (`name`, or `name_x`, `name_y`, `name_z`, or `name_1`, `name_2`, ...),
+  which can be read back as a time series, on the reference mesh (`Source Mesh: Same`) or on any
+  mesh (`Source Mesh: File`). Exodus needs a 2d mesh.
+- An output at a time that is not after the last one written is skipped, so the times of the
+  series increase.
+- It is for analysis only: restarts use the native output.
+
+Examples: `input_fo_box_transient_omegah_refine_forcing_expr.yaml` (VTK) and
+`input_fo_box_transient_omegah_refine_forcing_file_mesh.yaml` (Exodus).
+
 ## Limitations
 
 - Time series need Albany built with the Exodus library (SEACASExodus in Trilinos). They work
-  on STK meshes, and on Omega_h meshes without mesh adaptation: the stored snapshots are not
-  remapped onto an adapted mesh yet, so a time series with `Mesh Adaptivity` on is an error.
-  Fields from expressions in `t` are computed on the current mesh, also after an adaptation.
+  on STK meshes and on Omega_h meshes, with or without mesh adaptation.
+- `Source Mesh: File` needs STK search (always there with Omega_h), a file's mesh of triangles
+  and a 2d simulation mesh.
 - Only nodal fields (`Node Scalar`, `Node Vector`). Layered fields and quadrature-point
   fields are not supported.
 - Fields that are used only when the mesh is built cannot change in time: the thickness
@@ -162,5 +264,25 @@ The files are written by `make_mismip_forcing_series.cpp`,
 - Each mesh owns a `TimeDependentInputManager` (`AbstractMeshStruct::getTimeDependentInputs`),
   built from its `Required Fields Info`. The time series engine is in `src/utility`
   (`TimeAxis`, `TimeSeriesField`, and the reader and remapper interfaces).
+- Omega_h adaptation (`OmegahDiscretization::adapt`): before the first adaptation,
+  `OmegahGenericMesh::captureReference` keeps the reference geometry and the values of the
+  static inputs; Omega_h's transfer leaves out the fields remapped from the reference; after
+  adapting, `remapFieldsFromReference` builds the interpolation (`RemapBuilder`,
+  `CrsFieldRemapper`), sets the static inputs, tells the time series that the mesh changed
+  (`TimeDependentInputManager::meshChanged`: the series on the simulation mesh take the
+  remapper from the reference, the series on a file's mesh get new weights from it), and
+  updates the time-dependent inputs at their last time, before `updateMesh` copies them into
+  the element states.
+- `Source Mesh: File`: `ExodusFileNodes` keeps the file's triangles
+  (`exodusRemapSource` in `Albany_ExodusRemapGeometry.hpp`: rank 0 reads them and sends each
+  rank a block) and puts the snapshots on the file's nodes, split over the ranks. The manager
+  builds the weights at the owned mesh nodes (`RemapBuilder`, `CrsFieldRemapper`), and copies
+  the values to the shared nodes of STK meshes.
+- `Reference Mesh Output`: `OmegahReferenceOutput` (owned by `OmegahDiscretization`) keeps a
+  copy of the Omega_h mesh as the reference mesh (Omega_h's arrays are shared and immutable, so
+  the copy keeps them when the mesh is adapted), and writes from
+  `writeMeshDatabaseToFile`; `adapt` captures the reference before adapting and tells it that
+  the mesh changed afterwards. The Exodus file is written by rank 0 with
+  `exodus::createNodalTimeSeries` and `exodus::writeNodalTimeStep`.
 - Code that copies or precomputes from an input field at setup won't see it change. No
   LandIce problem does this: the evaluators load input states at every evaluation.

@@ -7,13 +7,22 @@
 #include "Albany_ThyraUtils.hpp"
 #include "Albany_Gather.hpp"
 #include "Albany_StringUtils.hpp"
+#include "Albany_config.h"
+#include "Albany_CommUtils.hpp"
+#include "Albany_CrsFieldRemapper.hpp"
+#include "Albany_OmegahRemapGeometry.hpp"
 
 #include <Omega_h_for.hpp>        // for Omega_h::parallel_for
 #include <Omega_h_build.hpp>      // for Omega_h::build_box
 #include <Omega_h_file.hpp>       // for Omega_h::binary::read
 #include <Omega_h_mark.hpp>       // for Omega_h::mark_by_class
 #include <Omega_h_array_ops.hpp>  // for Omega_h::land_each
+#include <Omega_h_map.hpp>        // for Omega_h::collect_marked
+#include <Omega_h_shape.hpp>      // for Omega_h::measure_edges_real
 
+#include <Teuchos_CommHelpers.hpp>
+
+#include <algorithm>
 #include <regex>
 
 // Uncomment this to print some debug output
@@ -729,6 +738,8 @@ loadRequiredInputFields (const Teuchos::RCP<const Teuchos_Comm>& comm,
 
   *out << "[OmegahGenericMesh] Processing field requirements...\n";
 
+  m_comm = comm;
+
   int num_fields = req_fields_info.get<int>("Number Of Fields",0);
 
   // Check for early return
@@ -853,7 +864,9 @@ loadRequiredInputFields (const Teuchos::RCP<const Teuchos_Comm>& comm,
           "Error! 'Field Usage' for field '" << fname << "' must be one of 'Input', 'Output', 'Input-Output' or 'Unused'.\n");
     }
 
-    // Ok, it's an input (or input-output) field. Find out where the field comes from
+    // Ok, it's an input (or input-output) field. How it gets its values after a mesh adaptation
+    // (see getFieldsRemappedFromReference), and where it comes from
+    setAdaptTransfer (fname, fparams);
     forigin = fparams.get<std::string>("Field Origin","INVALID");
 
     // Time-dependent fields get their values at the first evaluation (TimeDependentInputManager, built below)
@@ -949,6 +962,183 @@ loadRequiredInputFields (const Teuchos::RCP<const Teuchos_Comm>& comm,
 }
 
 void OmegahGenericMesh::
+setAdaptTransfer (const std::string& fname, const Teuchos::ParameterList& fparams)
+{
+  const bool td = TimeDependentInputManager::isTimeDependent(fparams);
+  const std::string usage = fparams.isParameter("Field Usage") ? fparams.get<std::string>("Field Usage") : "Input";
+  const std::string ftype = fparams.isParameter("Field Type") ? fparams.get<std::string>("Field Type") : "INVALID";
+  const bool nodal = ftype.find("Node")==0;
+  const bool given = fparams.isParameter("Transfer On Adaptation");
+
+  // Inputs keep the data on the reference mesh; the run changes Input-Output fields
+  std::string transfer = (td or usage=="Input") ? "Remap From Reference" : "Interpolate From Previous";
+  if (given) {
+    transfer = fparams.get<std::string>("Transfer On Adaptation");
+  }
+  TEUCHOS_TEST_FOR_EXCEPTION (transfer!="Remap From Reference" and transfer!="Interpolate From Previous",
+      Teuchos::Exceptions::InvalidParameterValue,
+      "Error! Invalid 'Transfer On Adaptation' for field '" << fname << "': " << transfer << ".\n"
+      "  Valid values: Remap From Reference, Interpolate From Previous.\n");
+  TEUCHOS_TEST_FOR_EXCEPTION (td and transfer!="Remap From Reference", Teuchos::Exceptions::InvalidParameterValue,
+      "Error! Field '" << fname << "' depends on time, so after a mesh adaptation it must be remapped\n"
+      "  from the reference mesh, where its data are ('Transfer On Adaptation: Remap From Reference').\n");
+  TEUCHOS_TEST_FOR_EXCEPTION (given and transfer=="Remap From Reference" and not nodal,
+      Teuchos::Exceptions::InvalidParameterValue,
+      "Error! Field '" << fname << "' has type '" << ftype << "', but only nodal fields can be remapped\n"
+      "  from the reference mesh ('Transfer On Adaptation: Remap From Reference').\n");
+
+  // A field listed again (e.g., for another side of the same mesh) takes the last choice
+  if (transfer=="Remap From Reference" and nodal) {
+    m_remapped_from_reference.insert(fname);
+  } else {
+    m_remapped_from_reference.erase(fname);
+  }
+}
+
+Teuchos::RCP<const Thyra_VectorSpace> OmegahGenericMesh::
+ownedNodesSpace () const
+{
+  auto node_gids_h = OmegahGhost::getOwnedEntityGids(*m_mesh, 0);
+  // NOTE: the reinterpret_cast is safe, since both Albany and Omegah use 64bit int for Global ids
+  Teuchos::ArrayView<const GO> node_gids_av(reinterpret_cast<const GO*>(node_gids_h.data()),node_gids_h.size());
+  return createVectorSpace(m_comm,node_gids_av);
+}
+
+void OmegahGenericMesh::
+captureReference ()
+{
+  if (Teuchos::nonnull(m_reference) or m_remapped_from_reference.empty()) {
+    return;
+  }
+
+  // Only fields stored in the mesh's tags are transferred or refilled
+  const auto stored = m_field_accessor->get_nodal_field_names();
+  for (auto it=m_remapped_from_reference.begin(); it!=m_remapped_from_reference.end(); ) {
+    if (std::find(stored.begin(),stored.end(),*it)==stored.end()) {
+      it = m_remapped_from_reference.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  if (m_remapped_from_reference.empty()) {
+    return;
+  }
+
+  m_reference = Teuchos::rcp(new Reference());
+  m_reference->geometry = omegahRemapSource(*m_mesh);
+  m_reference->nodes_vs = ownedNodesSpace();
+
+  // The time-dependent fields keep their own data on the reference mesh
+  for (const auto& name : m_remapped_from_reference) {
+    if (Teuchos::nonnull(m_td_inputs) and m_td_inputs->hasField(name)) {
+      continue;
+    }
+    m_reference->static_fields[name] = m_field_accessor->getFieldOnMesh(name,0,m_reference->nodes_vs);
+  }
+}
+
+void OmegahGenericMesh::
+remapFieldsFromReference ()
+{
+  if (m_reference.is_null()) {
+    return;
+  }
+
+  auto out = Teuchos::fancyOStream(Teuchos::rcpFromRef(std::cout));
+  out->setProcRankAndSize(m_comm->getRank(), m_comm->getSize());
+  out->setOutputToRootOnly(0);
+
+  // The fields that take their data from the reference mesh: the static inputs, and the time
+  // series read on the simulation mesh. (Expressions are evaluated on the new nodes, and the time
+  // series read on a file's own mesh are remapped from that mesh.)
+  const bool uses_reference = not m_reference->static_fields.empty() or
+                              (Teuchos::nonnull(m_td_inputs) and m_td_inputs->hasSeriesOnSimulationMesh());
+
+  // The interpolation weights of the current owned vertices in the reference mesh. A vertex
+  // outside the reference mesh gets the values of the closest point of the mesh.
+  const auto mpi_comm = getMpiCommFromTeuchosComm(m_comm);
+  remap::RemapWeights w;
+  Teuchos::RCP<const FieldRemapper> R;
+  if (uses_reference) {
+    const auto targets = omegahRemapTargets(*m_mesh);
+    w = remap::buildP1Weights(m_reference->geometry,targets,remap::RemapOptions(),mpi_comm);
+    const auto nodes_vs = ownedNodesSpace();
+    R = Teuchos::rcp(new CrsFieldRemapper(m_reference->nodes_vs,nodes_vs,w.num_cols_per_row,
+                                          w.row_gids,w.col_gids,w.vals));
+
+    const auto counts = remap::countStatus(w,mpi_comm);
+    if (counts.outside>0) {
+      *out << "[OmegahGenericMesh] WARNING! " << counts.outside << " vertices of the adapted mesh are outside the\n"
+           << "  reference mesh: their input fields take the values of the closest point of the reference mesh.\n";
+    }
+
+    // Static fields: their values on the reference mesh, interpolated
+    for (const auto& [name, ref_values] : m_reference->static_fields) {
+      auto values = Thyra::createMembers(nodes_vs,ref_values->domain()->dim());
+      R->remap(*ref_values,*values);
+      setInputFieldOnMesh(name,0,values);
+    }
+  }
+
+  // Time-dependent fields: from now on the time series interpolate their snapshots onto the new
+  // nodes (with R, or with new weights from a file's mesh), and all the fields are evaluated
+  // again on the new nodes, at the time of their last update
+  if (Teuchos::nonnull(m_td_inputs)) {
+    m_td_inputs->meshChanged(R);
+    if (m_td_inputs->lastTime().has_value()) {
+      m_td_inputs->update(*m_td_inputs->lastTime());
+    }
+  }
+
+  // Resolution check: the data have the reference mesh's resolution, even where the current mesh
+  // is finer. Compare the size of the reference element containing each vertex with the mean
+  // length of the edges at the vertex.
+  const auto& adapt_params = m_params->sublist("Mesh Adaptivity");
+  const bool warn = uses_reference and
+                    (adapt_params.isType<bool>("Warn If Finer Than Reference")
+                     ? adapt_params.get<bool>("Warn If Finer Than Reference") : true);
+  const double max_ratio_allowed = adapt_params.isType<double>("Finer Than Reference Ratio")
+                                 ? adapt_params.get<double>("Finer Than Reference Ratio") : 2.0;
+  if (warn) {
+    auto v2e = m_mesh->ask_up(Omega_h::VERT,Omega_h::EDGE);
+    Omega_h::HostRead<Omega_h::LO> a2ab (v2e.a2ab);
+    Omega_h::HostRead<Omega_h::LO> ab2b (v2e.ab2b);
+    Omega_h::HostRead<Omega_h::Real> lengths (Omega_h::measure_edges_real(m_mesh.get()));
+    Omega_h::HostRead<Omega_h::LO> owned (Omega_h::collect_marked(m_mesh->owned(Omega_h::VERT)));
+    long long num_finer = 0;
+    double max_ratio = 0;
+    for (int i=0; i<owned.size(); ++i) {
+      const int v = owned[i];
+      double sum = 0;
+      for (int j=a2ab[v]; j<a2ab[v+1]; ++j) {
+        sum += lengths[ab2b[j]];
+      }
+      const int num_edges = a2ab[v+1]-a2ab[v];
+      if (num_edges==0 or sum<=0) {
+        continue;
+      }
+      const double ratio = w.h_source[i] / (sum/num_edges);
+      max_ratio = std::max(max_ratio,ratio);
+      if (ratio>max_ratio_allowed) {
+        ++num_finer;
+      }
+    }
+    long long num_owned = owned.size(), num_finer_global = 0, num_global = 0;
+    double max_ratio_global = 0;
+    Teuchos::reduceAll(*m_comm,Teuchos::REDUCE_SUM,num_finer,Teuchos::outArg(num_finer_global));
+    Teuchos::reduceAll(*m_comm,Teuchos::REDUCE_SUM,num_owned,Teuchos::outArg(num_global));
+    Teuchos::reduceAll(*m_comm,Teuchos::REDUCE_MAX,max_ratio,Teuchos::outArg(max_ratio_global));
+    if (num_finer_global>0) {
+      *out << "[OmegahGenericMesh] WARNING! At " << num_finer_global << " of the " << num_global
+           << " vertices (" << 100.0*num_finer_global/num_global << "%), the adapted mesh is more than\n"
+           << "  " << max_ratio_allowed << " times finer than the reference mesh (largest ratio: " << max_ratio_global << "):\n"
+           << "  there, the input fields remapped from the reference mesh have its coarser resolution.\n"
+           << "  ('Finer Than Reference Ratio' sets the ratio, 'Warn If Finer Than Reference: false' turns this off.)\n";
+    }
+  }
+}
+
+void OmegahGenericMesh::
 setInputFieldOnMesh (const std::string& fname,
                      const int ent_dim,
                      const Teuchos::RCP<const Thyra_MultiVector>& field_mv)
@@ -998,21 +1188,12 @@ addTimeDependentInputs (const Teuchos::RCP<const Teuchos_Comm>& comm,
       setInputFieldOnMesh (name, 0, values);
     };
     access.comm = comm;
+    access.mesh_dim = m_mesh->dim();
 
     // The snapshots of a time series are scattered once onto the owned vertices of the mesh
-    // (with the identity remapper): they would have to be remapped after each adaptation.
-    // NOTE: for an extruded mesh, m_params is the basal mesh's sublist, which holds its
-    //       'Mesh Adaptivity' (see getAdaptParams in Albany_DiscretizationUtils).
-    bool adaptive = false;
-    if (m_params->isSublist("Mesh Adaptivity")) {
-      const auto& adapt_params = m_params->sublist("Mesh Adaptivity");
-      adaptive = adapt_params.isType<std::string>("Type") and
-                 adapt_params.get<std::string>("Type")!="None";
-    }
-    access.supports_time_series = not adaptive;
-    access.no_time_series_reason =
-        "mesh adaptation is on ('Mesh Adaptivity' with a 'Type' other than 'None'),\n"
-        "  and remapping the stored snapshots onto the adapted mesh is not supported yet.";
+    // (or remapped from the file's own mesh, with 'Source Mesh: File'). After an adaptation,
+    // they are interpolated from this (reference) mesh (or from the file's mesh).
+    access.supports_time_series = true;
     m_td_inputs = Teuchos::rcp(new TimeDependentInputManager(access));
   }
 

@@ -9,6 +9,7 @@
 
 #include "Albany_TimeSeriesReader.hpp"
 #include "Albany_CombineAndScatterManager.hpp"
+#include "Albany_RemapBuilder.hpp"
 #include "Albany_CommTypes.hpp"
 #include "Albany_KokkosTypes.hpp"
 #include "Albany_ThyraTypes.hpp"
@@ -21,17 +22,20 @@
 namespace Albany {
 
 /*
- * The nodes of an Exodus file, matched with the nodes of the simulation mesh, and the
- * transfer of nodal values from the file to the mesh.
+ * The nodes of an Exodus file, and where the nodal values read from it go.
  *
- * Rank 0 reads the file (one snapshot at a time later on), and the values are scattered
- * to the mesh nodes, matched by id: file node id = mesh node GID + 1 (the convention of
- * the STK meshes read from Exodus).
- *
- * At construction, the file's nodes are checked against the mesh: same number of nodes,
- * same ids, and same coordinates for the same id (within a tolerance relative to the size
- * of the mesh). Any mismatch is an error: the file is on another mesh, or on the same mesh
- * with another numbering, and its values can't be used without a remap.
+ * Rank 0 reads the file (one snapshot at a time later on), and the values are scattered to the
+ * ranks, in one of two ways:
+ *  - on the simulation mesh ('Source Mesh: Same'): to the mesh nodes, matched by id: file node
+ *    id = mesh node GID + 1 (the convention of the STK meshes read from Exodus). At
+ *    construction, the file's nodes are checked against the mesh: same number of nodes, same
+ *    ids, and same coordinates for the same id (within a tolerance relative to the size of the
+ *    mesh). Any mismatch is an error: the file is on another mesh, or on the same mesh with
+ *    another numbering, and its values can't be used without a remap.
+ *  - on the file's own mesh ('Source Mesh: File'): to the file's nodes, split over the ranks
+ *    in contiguous blocks (GID = the node's position in the file, 0-based). The file's
+ *    triangles are kept as the source of the remap onto the simulation mesh (see
+ *    exodusRemapSource and RemapBuilder), which is done by the caller.
  *
  * Collective: all ranks construct it, and get the same times and variable names.
  */
@@ -40,6 +44,7 @@ class ExodusFileNodes
 public:
   using coords_view_t = Kokkos::View<double**,DeviceView1d<double>::memory_space>;
 
+  // On the simulation mesh.
   // mesh_vs: the mesh nodes where values are needed (the map may overlap across ranks).
   // x, y, z: their coordinates (extents: local size of mesh_vs, 1), in the order of mesh_vs;
   //          y and z may be empty views, for lower dimensional meshes.
@@ -52,13 +57,24 @@ public:
                    const double rel_tol,
                    const Teuchos::RCP<const Teuchos_Comm>& comm);
 
+  // On the file's own mesh, which must be made of triangles
+  ExodusFileNodes (const std::string& file_name,
+                   const Teuchos::RCP<const Teuchos_Comm>& comm);
+
   const std::string& fileName () const { return m_file_name; }
 
   // The stored times and the names of the nodal variables, as in the file
   const std::vector<double>&      fileTimes () const { return m_times; }
   const std::vector<std::string>& nodalVariables () const { return m_nodal_vars; }
 
-  Teuchos::RCP<const Thyra_VectorSpace> meshSpace () const { return m_cas->getOverlappedVectorSpace(); }
+  // Where the values read go: the simulation mesh nodes, or the file's nodes split over the ranks
+  Teuchos::RCP<const Thyra_VectorSpace> valuesSpace () const { return m_cas->getOverlappedVectorSpace(); }
+
+  // Whether the values are on the file's own mesh, and its triangles (the elements of a
+  // contiguous block on each rank, with the vertices they use; gids are positions in the
+  // file, see exodusRemapSource). The geometry exists only on the file's own mesh.
+  bool onFileMesh () const { return m_on_file_mesh; }
+  const remap::SimplexMeshGeometry& fileMeshGeometry () const;
 
   // All the file's nodes on rank 0, in file order (empty on the other ranks)
   Teuchos::RCP<const Thyra_VectorSpace> fileSpace () const { return m_cas->getOwnedVectorSpace(); }
@@ -74,6 +90,8 @@ private:
   std::vector<std::string>                  m_nodal_vars;
   Teuchos::RCP<const CombineAndScatterManager> m_cas;
   Teuchos::RCP<const Teuchos_Comm>          m_comm;
+  bool                                      m_on_file_mesh = false;
+  remap::SimplexMeshGeometry                m_geometry;
 };
 
 /*
@@ -81,8 +99,9 @@ private:
  *
  * A scalar field is the nodal variable with the field's name; a vector field has one variable
  * per component, named as STK writes them: name_x, name_y, name_z, or name_1, name_2, ...
- * (see exodus::nodalComponentNames). The snapshots are on the mesh nodes (sourceSpace() is
- * the mesh space of the file nodes), so the field needs no remap.
+ * (see exodus::nodalComponentNames). The snapshots are where the file nodes put the values
+ * (sourceSpace() is their values space): on the simulation mesh nodes, where the field needs
+ * no remap, or on the file's own mesh, where it needs a remap onto the simulation mesh.
  */
 class ExodusTimeSeriesReader : public TimeSeriesReader
 {
@@ -95,7 +114,7 @@ public:
 
   std::vector<double> fileTimes () const override { return m_nodes->fileTimes(); }
   int numComponents () const override { return static_cast<int>(m_var_names.size()); }
-  Teuchos::RCP<const Thyra_VectorSpace> sourceSpace () const override { return m_nodes->meshSpace(); }
+  Teuchos::RCP<const Thyra_VectorSpace> sourceSpace () const override { return m_nodes->valuesSpace(); }
 
   void read (const int step, Thyra_MultiVector& values) const override;
 
